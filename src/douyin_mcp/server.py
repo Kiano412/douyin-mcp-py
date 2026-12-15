@@ -1,0 +1,104 @@
+"""Douyin MCP server (clean-room prototype).
+
+Transports:
+  - stdio (default): for local MCP clients.
+  - Streamable HTTP (--http): binds 127.0.0.1 only and requires a Bearer
+    token from the DOUYIN_MCP_TOKEN environment variable; refuses to
+    start without one.
+"""
+from __future__ import annotations
+
+import argparse
+import hmac
+import logging
+import sys
+from contextlib import asynccontextmanager
+
+from mcp.server.fastmcp import FastMCP
+
+from .config import CONFIG
+from .browser import BROWSER
+from .tools import login, publish, search
+
+logging.basicConfig(
+    level=logging.INFO,
+    stream=sys.stderr,  # stdout is the stdio transport; keep it clean
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
+@asynccontextmanager
+async def _lifespan(_server):
+    try:
+        yield {}
+    finally:
+        await BROWSER.close()
+
+
+mcp = FastMCP(
+    "douyin-mcp-py",
+    instructions=(
+        "Douyin (抖音) automation prototype for the account owner's local "
+        "machine. Publishing is two-step: prepare_* then confirm_* with "
+        "the issued token. Never publish without explicit user review."
+    ),
+    host=CONFIG.http_host,
+    port=CONFIG.http_port,
+    lifespan=_lifespan,
+)
+
+# --- login ---
+mcp.tool()(login.check_login_status)
+mcp.tool()(login.get_login_qrcode)
+mcp.tool()(login.delete_cookies)
+
+# --- search ---
+mcp.tool()(search.search_posts)
+
+# --- publish (two-step) ---
+mcp.tool()(publish.prepare_publish_image_text)
+mcp.tool()(publish.confirm_publish_image_text)
+mcp.tool()(publish.prepare_publish_video)
+mcp.tool()(publish.confirm_publish_video)
+
+
+def _run_http() -> None:
+    token = CONFIG.http_token
+    if not token:
+        sys.exit(
+            "Refusing to start HTTP mode: set DOUYIN_MCP_TOKEN in the "
+            "environment (never commit it to a file)."
+        )
+    import uvicorn
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import JSONResponse
+
+    class BearerAuth(BaseHTTPMiddleware):
+        async def dispatch(self, request, call_next):
+            header = request.headers.get("authorization", "")
+            presented = header[7:] if header.lower().startswith("bearer ") else ""
+            if not hmac.compare_digest(presented, token):
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return await call_next(request)
+
+    app = mcp.streamable_http_app()
+    app.add_middleware(BearerAuth)
+    uvicorn.run(app, host=CONFIG.http_host, port=CONFIG.http_port)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="douyin-mcp")
+    parser.add_argument(
+        "--http",
+        action="store_true",
+        help="serve Streamable HTTP on 127.0.0.1 (requires DOUYIN_MCP_TOKEN)",
+    )
+    args = parser.parse_args()
+    CONFIG.ensure_dirs()
+    if args.http:
+        _run_http()
+    else:
+        mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

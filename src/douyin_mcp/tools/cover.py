@@ -314,9 +314,11 @@ async def _click_first_text(page, texts: list[str]) -> bool:
 async def _dialog_state(page) -> str:
     if await _any_text_visible(page, sel.COVER_FAILURE_TEXTS):
         return "failed"
-    dialog = await _any_visible(page, sel.COVER_DIALOG_SELECTORS) or await _any_text_visible(
-        page, sel.COVER_DIALOG_TEXTS
-    )
+    dialog = await _any_visible(page, sel.COVER_DIALOG_SELECTORS)
+    if not dialog:
+        # The normal form also has an "编辑封面" link. Only treat that
+        # text as a dialog when it occurs inside a visible modal overlay.
+        dialog = await _any_visible(page, ["[class*='modalOverlay']:has-text('编辑封面')"])
     if not dialog:
         return "no_dialog"
     if await _any_text_visible(page, sel.COVER_SUCCESS_TEXTS):

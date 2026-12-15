@@ -59,6 +59,7 @@ mcp.tool()(publish.prepare_publish_image_text)
 mcp.tool()(publish.confirm_publish_image_text)
 mcp.tool()(publish.prepare_publish_video)
 mcp.tool()(publish.confirm_publish_video)
+mcp.tool()(publish.check_publish_status)
 
 
 def _run_http() -> None:

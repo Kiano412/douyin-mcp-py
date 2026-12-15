@@ -210,6 +210,11 @@ def test_dialog_no_dialog_proceeds():
     assert result["ok_to_publish"] and result["state"] == "no_dialog"
 
 
+def test_edit_cover_link_is_not_a_dialog():
+    result = asyncio.run(handle_cover_dialog(FakePage(texts={"编辑封面"}), None, _config()))
+    assert result["ok_to_publish"] and result["state"] == "no_dialog"
+
+
 def test_dialog_failure_retry_then_success():
     page = FakePage(texts={"编辑封面", "封面上传失败，请稍后重试"},
                     selectors={"[role='dialog'] input[type='file']"})
@@ -244,11 +249,12 @@ def test_dialog_failure_abort_policy():
 
 
 def test_dialog_uploading_timeout_bounded():
-    page = FakePage(texts={"编辑封面", "取消"})
+    page = FakePage(texts={"编辑封面", "取消"}, selectors={"[class*='modalOverlay']:has-text('编辑封面')"})
 
     def on_click(key):
         if key == "取消":
             page.texts.clear()
+            page.selectors.clear()
 
     page.on_click = on_click
     result = asyncio.run(

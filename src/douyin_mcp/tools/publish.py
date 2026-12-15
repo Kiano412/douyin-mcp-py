@@ -62,6 +62,11 @@ def _prepare_cover(cover: str | None, implicit_candidate: str | None) -> tuple[s
     return None, None
 
 
+def _validate_visibility(visibility: str) -> None:
+    if visibility not in {"default", "private"}:
+        raise SafetyError("visibility must be 'default' or 'private'")
+
+
 async def prepare_publish_image_text(
     title: str,
     images: list[str],
@@ -77,8 +82,7 @@ async def prepare_publish_image_text(
     Optional ``cover`` is a media-dir-relative cover image (jpg/png).
     ``visibility`` is "default" (page default) or "private" (仅自己可见).
     """
-    if visibility not in {"default", "private"}:
-        raise SafetyError("visibility must be 'default' or 'private'")
+    _validate_visibility(visibility)
     files = _validate_files(images, IMAGE_EXTS, "image")
     cover_path, cover_check = _prepare_cover(cover, files[0])
     payload = {
@@ -107,11 +111,14 @@ async def prepare_publish_video(
     description: str = "",
     tags: list[str] | None = None,
     cover: str | None = None,
+    visibility: str = "default",
 ) -> dict:
     """Validate a video post and return a preview + confirm token.
 
     Optional ``cover`` is a media-dir-relative cover image (jpg/png).
+    Set visibility to "private" for 仅自己可见.
     """
+    _validate_visibility(visibility)
     files = _validate_files([video], VIDEO_EXTS, "video")
     cover_path, cover_check = _prepare_cover(cover, None)
     payload = {
@@ -120,6 +127,7 @@ async def prepare_publish_video(
         "tags": tags or [],
         "video": files[0],
         "cover": cover_path,
+        "visibility": visibility,
     }
     if not payload["title"]:
         raise SafetyError("title must not be empty")
@@ -130,6 +138,32 @@ async def prepare_publish_video(
         "confirm_token": token,
         "expires_in_seconds": CONFIRM_STORE.ttl,
         "next_step": "Review, then call confirm_publish_video(confirm_token).",
+    }
+
+
+async def prepare_publish_article(
+    title: str, body: str, cover: str, summary: str = "", visibility: str = "private"
+) -> dict:
+    """Preview a plain-text article with its required cover. Defaults to 仅自己可见."""
+    _validate_visibility(visibility)
+    title, body, summary = title.strip(), body.strip(), summary.strip()
+    if not title or len(title) > 30:
+        raise SafetyError("article title must contain 1 to 30 characters")
+    if not body or len(body) > 20000:
+        raise SafetyError("article body must contain 1 to 20000 characters")
+    if len(summary) > 30:
+        raise SafetyError("article summary must contain at most 30 characters")
+    if not cover.strip():
+        raise SafetyError("article requires a JPG or PNG cover in the media directory")
+    cover_path, cover_check = _prepare_cover(cover, None)
+    payload = {"title": title, "body": body, "summary": summary, "cover": cover_path,
+               "visibility": visibility}
+    return {
+        "preview": payload,
+        "cover_check": cover_check,
+        "confirm_token": CONFIRM_STORE.prepare("article", payload),
+        "expires_in_seconds": CONFIRM_STORE.ttl,
+        "next_step": "Review, then call confirm_publish_article(confirm_token).",
     }
 
 
@@ -151,7 +185,34 @@ def _screenshot(page, name: str):
     return CONFIG.screenshot_dir / f"{name}-{int(time.time())}.png"
 
 
-async def _do_publish(payload: dict, files: list[str], image_text: bool = False) -> dict:
+async def _fill_article(page, payload: dict) -> dict:
+    """Fill the article and require its cover editor to finish before submission."""
+    await page.get_by_text("发布文章", exact=True).click()
+    await page.get_by_role("button", name="我要发文", exact=True).click()
+    await page.get_by_placeholder("请输入文章标题", exact=False).fill(payload["title"])
+    if payload["summary"]:
+        await page.get_by_placeholder("添加内容摘要", exact=False).fill(payload["summary"])
+    editor = page.get_by_role("textbox").and_(page.locator("[contenteditable='true']"))
+    await editor.fill(payload["body"])
+
+    async with page.expect_file_chooser(timeout=10000) as chooser:
+        await page.get_by_text("点击上传封面图", exact=True).click(timeout=10000)
+    await (await chooser.value).set_files(payload["cover"])
+    dialog = page.locator("[class*='modalOverlay']:has-text('编辑封面')")
+    complete = dialog.get_by_role("button", name="完成", exact=True)
+    for attempt in range(CONFIG.cover_max_retries + 1):
+        await complete.click(timeout=10000)
+        try:
+            await dialog.wait_for(state="hidden", timeout=CONFIG.cover_wait_timeout_ms)
+            return {"ok_to_publish": True, "detail": "article cover editor completed", "attempts": attempt + 1}
+        except Error:
+            if page.is_closed():
+                raise
+    return {"ok_to_publish": False, "detail": "article cover editor did not complete",
+            "attempts": CONFIG.cover_max_retries + 1}
+
+
+async def _do_publish(payload: dict, kind: str) -> dict:
     global _pending_publish
     page = await BROWSER.new_page()
     # Capture cover-upload responses from the start: HTTP 200 with a
@@ -178,49 +239,32 @@ async def _do_publish(payload: dict, files: list[str], image_text: bool = False)
                 "error": "not logged in on creator surface; run get_login_qrcode first",
                 "url": page.url,
             })
-        if image_text:
-            await page.get_by_text("发布图文", exact=True).first.click()
-            upload = page.locator("input[type='file'][accept*='image']").first
-        else:
-            upload = page.locator(sel.UPLOAD_INPUT_SELECTOR).first
-        if await upload.count() == 0:
-            shot = _screenshot(page, "upload")
-            await page.screenshot(path=str(shot))
-            return finish({
-                "ok": False,
-                "error": "upload input not found (layout changed?)",
-                "url": page.url,
-                "screenshot": str(shot),
-            })
-        await upload.set_input_files(files)
-        # Wait for upload/processing UI to settle; large videos take a while.
-        await page.wait_for_timeout(8000)
         title_text = payload["title"]
-        desc_text = payload["description"]
-        if payload["tags"]:
-            desc_text = (desc_text + " " + " ".join(f"#{t}" for t in payload["tags"])).strip()
-        filled_title = await _fill_first(page, sel.TITLE_INPUT_SELECTORS, title_text)
-        filled_desc = True
-        if desc_text:
-            filled_desc = await _fill_first(page, sel.DESC_INPUT_SELECTORS, desc_text)
-        if not filled_title:
-            shot = _screenshot(page, "publish-form")
-            await page.screenshot(path=str(shot))
-            return finish({
-                "ok": False,
-                "error": "title field not found; nothing was published",
-                "screenshot": str(shot),
-            })
-        if not filled_desc:
-            return finish({"ok": False, "error": "description field not found; nothing was published"})
-        # Cover handling before publishing: an explicit cover gets fed to
-        # the editor if an entry exists; an auto-opened dialog (the
-        # "封面上传失败" case) is waited on / retried once / closed or
-        # aborted per DOUYIN_COVER_POLICY. Never loops forever.
-        cover_path = payload.get("cover")
-        if cover_path:
-            await maybe_open_cover_editor(page, cover_path)
-        cover_result = await handle_cover_dialog(page, cover_path, CONFIG)
+        desc_text = ""
+        if kind == "article":
+            cover_result = await _fill_article(page, payload)
+        else:
+            if kind == "image_text":
+                await page.get_by_text("发布图文", exact=True).first.click()
+                upload = page.locator("input[type='file'][accept*='image']").first
+                files = payload["images"]
+            else:
+                upload = page.locator("input[type='file'][accept*='video']").first
+                files = [payload["video"]]
+            if not await upload.count():
+                return finish({"ok": False, "error": "media upload input not found", "url": page.url})
+            await upload.set_input_files(files)
+            await page.locator(", ".join(sel.TITLE_INPUT_SELECTORS)).and_(page.locator(":visible")).first.wait_for()
+            await page.wait_for_timeout(8000)
+            if not await _fill_first(page, sel.TITLE_INPUT_SELECTORS, title_text):
+                return finish({"ok": False, "error": "title field not found; nothing was published"})
+            desc_text = " ".join([payload["description"], *(f"#{tag}" for tag in payload["tags"])]).strip()
+            if desc_text and not await _fill_first(page, sel.DESC_INPUT_SELECTORS, desc_text):
+                return finish({"ok": False, "error": "description field not found; nothing was published"})
+            cover_path = payload.get("cover")
+            if cover_path:
+                await maybe_open_cover_editor(page, cover_path)
+            cover_result = await handle_cover_dialog(page, cover_path, CONFIG)
         if not cover_result["ok_to_publish"]:
             shot = _screenshot(page, "cover-failed")
             await page.screenshot(path=str(shot))
@@ -243,7 +287,7 @@ async def _do_publish(payload: dict, files: list[str], image_text: bool = False)
             button = page.get_by_role("button", name=text, exact=True).first
             if not await button.is_visible():
                 continue
-            attempt = await PublishAttempt.create(page, title_text)
+            attempt = await PublishAttempt.create(page, title_text, desc_text)
             await page.bring_to_front()
             if option is not None and await option.get_attribute("data-checked") != "true":
                 return finish({"ok": False, "error": "private visibility could not be verified; nothing was published"})
@@ -254,7 +298,7 @@ async def _do_publish(payload: dict, files: list[str], image_text: bool = False)
             except Error:
                 log.info("Publish click or resulting navigation could not be confirmed")
             result = await _publish_status(attempt)
-            return finish({**result, "filled_description": filled_desc})
+            return finish({**result, "filled_description": True})
         shot = _screenshot(page, "publish-btn")
         await page.screenshot(path=str(shot))
         return finish({
@@ -262,6 +306,9 @@ async def _do_publish(payload: dict, files: list[str], image_text: bool = False)
             "error": "publish button not found; form was filled but NOT submitted",
             "screenshot": str(shot),
         })
+    except Error as exc:
+        log.info("Publication browser action failed: %s", type(exc).__name__)
+        return finish({"ok": False, "error": "could not finish the publication form", "url": page.url})
     finally:
         if (_pending_publish is None or _pending_publish.page is not page) and not page.is_closed():
             await page.close()
@@ -302,9 +349,7 @@ async def _confirm_publish(confirm_token: str, kind: str) -> dict:
             return {"ok": False, "status": "previous_submission", "previous": existing,
                     "message": "An earlier submission was checked. Review its result before confirming a new post."}
         payload = CONFIRM_STORE.consume(confirm_token, kind)
-        image_text = kind == "image_text"
-        files = payload["images"] if image_text else [payload["video"]]
-        return await _do_publish(payload, files, image_text=image_text)
+        return await _do_publish(payload, kind)
 
 
 async def confirm_publish_image_text(confirm_token: str) -> dict:
@@ -315,3 +360,8 @@ async def confirm_publish_image_text(confirm_token: str) -> dict:
 async def confirm_publish_video(confirm_token: str) -> dict:
     """Actually publish the prepared video post. Requires the token."""
     return await _confirm_publish(confirm_token, "video")
+
+
+async def confirm_publish_article(confirm_token: str) -> dict:
+    """Submit a reviewed article. Complete any identity prompt in the open browser."""
+    return await _confirm_publish(confirm_token, "article")

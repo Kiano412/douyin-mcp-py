@@ -14,8 +14,8 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 - 登录态保存在 `data/browser-profile/`，等同于账号凭证：不要提交到
   Git、不要分享、不要让别人访问。HTTP 模式只监听 127.0.0.1 且强制
   Bearer token，但仍不应暴露到局域网/公网。
-- 发布是两步式（prepare → confirm）。图文可指定 `visibility="private"`
-  （仅自己可见），其余情况使用创作者中心页面默认值。
+- 发布是两步式（prepare → confirm）。图文、文章和视频都可指定
+  `visibility="private"`（仅自己可见），文章默认仅自己可见。
 
 ## 工具清单
 
@@ -26,8 +26,10 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
 | `prepare_publish_image_text(title, images, description, tags, cover=None, visibility='default')` | 校验媒体文件，返回预览 + 一次性确认 token；cover 为可选封面图（jpg/png）；visibility='private' 为仅自己可见 |
 | `confirm_publish_image_text(confirm_token)` | 带 token 才真正上传发布图文 |
-| `prepare_publish_video(title, video, description, tags, cover=None)` | 同上，视频版 |
+| `prepare_publish_video(title, video, description, tags, cover=None, visibility='default')` | 同上，视频版 |
 | `confirm_publish_video(confirm_token)` | 带 token 才真正上传发布视频 |
+| `prepare_publish_article(title, body, cover, summary='', visibility='private')` | 预演纯文字文章，创作者中心要求 JPG 或 PNG 封面 |
+| `confirm_publish_article(confirm_token)` | 带 token 提交文章 |
 | `check_publish_status(publish_id)` | 查询同一次发布的结果，适用于用户手动验证后核对作品状态 |
 | `delete_cookies()` | 清除浏览器 profile（退出登录） |
 

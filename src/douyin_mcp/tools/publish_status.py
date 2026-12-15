@@ -15,31 +15,35 @@ from ..selectors import CREATOR_MANAGE
 log = logging.getLogger(__name__)
 
 VERIFICATION_TEXT = re.compile(r"接收短信验证码|使用原设备扫码|为确保是本人操作")
-REVIEW_TEXT = re.compile(r"审核中|待审核|审核通过|已发布|审核未通过|审核不通过|发布失败")
+REVIEW_TEXT = re.compile(r"审核中|待审核|审核通过|已发布|审核未通过|审核不通过|发布失败|私密")
 
 
-async def management_status(title: str) -> tuple[int, str] | None:
+async def management_status(title: str, description: str = "") -> tuple[int, str] | None:
     """Read visible title matches and their nearest unambiguous status label."""
     page = None
     try:
         page = await BROWSER.new_page()
         await page.goto(CREATOR_MANAGE, wait_until="domcontentloaded", timeout=10000)
-        ready = page.get_by_text("审核状态", exact=True)
+        cards = page.locator("article[class*='creator-work-card']")
+        ready = cards.or_(page.get_by_text("没有更多作品", exact=True))
         await ready.first.wait_for(state="visible", timeout=5000)
-        matches = page.get_by_text(title, exact=True).and_(page.locator(":visible"))
+        # Image-text rows join the title and description with a period.
+        # Video rows use a space and can truncate the description.
+        description_prefix = " ".join(description.split())[:16]
+        video_suffix = rf"|\s+{re.escape(description_prefix)}" if description_prefix else ""
+        title_pattern = re.compile(rf"^{re.escape(title)}(?:$|[。\n]{video_suffix})")
+        matches = cards.get_by_text(title_pattern).and_(page.locator(":visible"))
         count = await matches.count()
         if count != 1:
             return count, ""
         label = await matches.first.evaluate(
             """(element, pattern) => {
                 const status = new RegExp(pattern);
-                for (let row = element.parentElement, depth = 0;
-                     row && depth < 5; row = row.parentElement, depth++) {
-                    const labels = row.innerText.split('\\n').map(line => line.trim())
-                        .filter(line => status.test(line) && line.match(status)[0] === line);
-                    if (labels.length) return labels.length === 1 ? labels[0] : '';
-                }
-                return '';
+                const row = element.closest('article');
+                if (!row) return '';
+                const labels = row.innerText.split('\\n').map(line => line.trim())
+                    .filter(line => line.match(status)?.[0] === line);
+                return labels.find(label => label !== '私密') || labels[0] || '';
             }""",
             REVIEW_TEXT.pattern,
             timeout=3000,
@@ -59,10 +63,11 @@ class PublishAttempt:
     title: str
     before: tuple[int, str] | None
     publish_id: str
+    description: str = ""
 
     @classmethod
-    async def create(cls, page: Page, title: str) -> PublishAttempt:
-        return cls(page, title, await management_status(title), token_urlsafe(16))
+    async def create(cls, page: Page, title: str, description: str = "") -> PublishAttempt:
+        return cls(page, title, await management_status(title, description), token_urlsafe(16), description)
 
     async def status(self) -> dict:
         result = {"ok": False, "publish_id": self.publish_id, "title": self.title}
@@ -96,14 +101,14 @@ class PublishAttempt:
             pass  # The browser may close during the verification handoff.
 
         # An existing post with this title is not proof that this submission succeeded.
-        after = await management_status(self.title)
+        after = await management_status(self.title, self.description)
         if self.before is not None and self.before[0] == 0 and after and after[0] == 1:
             label = after[1]
             if label in {"审核中", "待审核"}:
                 return {**result, "status": "under_review", "management_status": label}
             if label in {"审核未通过", "审核不通过", "发布失败"}:
                 return {**result, "status": "failed", "management_status": label}
-            if label in {"已发布", "审核通过"} or published_notice:
+            if label in {"已发布", "审核通过", "私密"} or published_notice:
                 return {**result, "ok": True, "status": "published", "management_status": label or None}
             return {**result, "status": "listed", "message": "New work found in content management. Its final status is not shown."}
         if published_notice:

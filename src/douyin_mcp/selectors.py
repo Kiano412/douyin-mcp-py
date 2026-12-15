@@ -56,3 +56,23 @@ DESC_INPUT_SELECTORS = [
     "div[contenteditable='true']",
 ]
 PUBLISH_BUTTON_TEXTS = ["发布", "立即发布"]
+
+# Cover-editor dialog (may auto-open after upload, or via 编辑封面 entry).
+COVER_DIALOG_SELECTORS = [
+    "[class*='cover'] [role='dialog']",
+    "[role='dialog'][class*='cover']",
+    "div[class*='cover-editor']",
+    "div[class*='coverEditor']",
+]
+COVER_DIALOG_TEXTS = ["编辑封面", "封面编辑", "设置封面", "选择封面"]
+COVER_FAILURE_TEXTS = ["封面上传失败", "上传失败，请稍后重试", "封面设置失败"]
+COVER_SUCCESS_TEXTS = ["封面上传成功", "上传成功", "封面已更新"]
+COVER_OPEN_BUTTON_TEXTS = ["编辑封面", "设置封面", "更换封面", "选择封面"]
+COVER_CONFIRM_BUTTON_TEXTS = ["完成", "确定", "确认", "保存"]
+COVER_CLOSE_BUTTON_TEXTS = ["取消", "关闭", "跳过", "使用默认封面"]
+COVER_RETRY_BUTTON_TEXTS = ["重新上传", "重试", "重新选择"]
+COVER_FILE_INPUT_SELECTORS = [
+    "[role='dialog'] input[type='file']",
+    "div[class*='cover'] input[type='file']",
+    "input[type='file'][accept*='image']",
+]

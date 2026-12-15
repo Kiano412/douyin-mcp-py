@@ -46,6 +46,29 @@ class Config:
     nav_timeout_ms: int = field(
         default_factory=lambda: int(os.environ.get("DOUYIN_NAV_TIMEOUT_MS", "30000"))
     )
+    # Cover-upload strategy.
+    # policy: "fallback" = on cover failure close dialog & publish with the
+    # default cover; "abort" = stop and publish nothing.
+    cover_policy: str = field(
+        default_factory=lambda: (
+            os.environ.get("DOUYIN_COVER_POLICY", "fallback").strip().lower()
+            if os.environ.get("DOUYIN_COVER_POLICY", "fallback").strip().lower()
+            in {"fallback", "abort"}
+            else "fallback"
+        )
+    )
+    cover_wait_timeout_ms: int = field(
+        default_factory=lambda: int(os.environ.get("DOUYIN_COVER_WAIT_TIMEOUT_MS", "30000"))
+    )
+    cover_poll_interval_ms: int = field(
+        default_factory=lambda: int(os.environ.get("DOUYIN_COVER_POLL_INTERVAL_MS", "500"))
+    )
+    # Bounded retries for a failed cover upload (clamped 0..2, never infinite).
+    cover_max_retries: int = field(
+        default_factory=lambda: max(
+            0, min(2, int(os.environ.get("DOUYIN_COVER_MAX_RETRIES", "1")))
+        )
+    )
     # HTTP transport (only used with --http). Token must come from env.
     http_host: str = "127.0.0.1"  # never bind publicly
     http_port: int = field(

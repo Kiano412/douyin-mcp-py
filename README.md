@@ -24,9 +24,9 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | `check_login_status(surface)` | surface=creator/web，判断是否已登录，尽量返回昵称 |
 | `get_login_qrcode(surface)` | 截取登录二维码返回图片；找不到时返回整页截图调试 |
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
-| `prepare_publish_image_text(title, images, description, tags)` | 校验媒体文件，返回预览 + 一次性确认 token |
+| `prepare_publish_image_text(title, images, description, tags, cover=None, visibility='default')` | 校验媒体文件，返回预览 + 一次性确认 token；cover 为可选封面图（jpg/png）；visibility='private' 为仅自己可见 |
 | `confirm_publish_image_text(confirm_token)` | 带 token 才真正上传发布图文 |
-| `prepare_publish_video(title, video, description, tags)` | 同上，视频版 |
+| `prepare_publish_video(title, video, description, tags, cover=None)` | 同上，视频版 |
 | `confirm_publish_video(confirm_token)` | 带 token 才真正上传发布视频 |
 | `delete_cookies()` | 清除浏览器 profile（退出登录） |
 
@@ -94,10 +94,39 @@ export DOUYIN_MCP_TOKEN="$(openssl rand -hex 24)"   # 只放环境变量，别�
 .venv/bin/python scripts/smoke_test.py   # stdio 连通性 + 工具清单 + 登录状态
 ```
 
+## 封面上传策略
+
+抖音封面编辑器可能弹出「封面上传失败，请稍后重试」，且相关请求
+（ApplyImageUpload / CommitImageUpload）HTTP 仍是 200——抖音接口常用
+200 + JSON 错误码表示业务失败。为此发布流程内置：
+
+- **响应捕获**：监听封面相关请求，记录状态码 + 响应体摘要（截断、
+  脱敏，不记 cookie/token）。失败时返回 dict 的
+  `cover.responses.failures[].body_excerpt` 里能看到后端错误码/信息，
+  日志里也会打 warning。复现封面问题时先看这里。
+- **弹窗处理**：发布前检测封面编辑弹窗，轮询等待上传完成；失败
+  自动重试一次（重新选择封面图）；仍失败按策略降级或中止，
+  不会无限重试，也不会带着弹窗点发布。
+- **prepare 预校验**：显式传入的 `cover` 在 prepare 阶段校验格式
+  （按文件头识别，webp/gif 等直接报错提示转 jpg/png）、大小与
+  比例（3:4 或 4:3 之外给警告）。未传 cover 时对第一张图做同样的
+  检查并把警告放进返回的 `cover_check`。
+
+配置项（环境变量）：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DOUYIN_COVER_POLICY` | `fallback` | `fallback`=封面失败时关弹窗用默认封面继续发布；`abort`=中止不发布并截图 |
+| `DOUYIN_COVER_WAIT_TIMEOUT_MS` | `30000` | 等待封面上传完成的最长毫秒数 |
+| `DOUYIN_COVER_POLL_INTERVAL_MS` | `500` | 弹窗状态轮询间隔 |
+| `DOUYIN_COVER_MAX_RETRIES` | `1` | 封面失败重试次数（钳制 0–2） |
+
 ## 已知限制
 
 - 选择器是基于公开页面结构的最佳猜测，抖音改版即失效；工具会降级
   返回截图/原始文本便于调试，修 `src/douyin_mcp/selectors.py` 即可。
-- 不能设置可见范围/定时发布/封面/话题选择器（话题以 #文本 拼进描述）。
+- 不能设置定时发布/话题选择器（话题以 #文本 拼进描述）；图文可设 visibility='private'（仅自己可见，发布前校验选中状态）；
+  封面可传 `cover` 参数并有失败降级（见上），但封面编辑器选择器
+  仍是最佳猜测，抖音改版时先看返回的截图与 `cover.responses`。
 - 云端不可用（风控），定位本地单账号使用；多账号需多实例隔离 profile。
 - 搜索解析字段有限（标题/原始行/链接），点赞数等未结构化。

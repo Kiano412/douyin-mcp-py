@@ -12,7 +12,7 @@ import time
 from playwright.async_api import Error
 
 from .. import selectors as sel
-from ..browser import BROWSER, browser_action, goto
+from ..browser import BROWSER, browser_action, goto, bring_page_to_front
 from ..config import CONFIG
 from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError, resolve_media_file
 from .cover import (
@@ -322,7 +322,8 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             if not await button.is_visible():
                 continue
             attempt = await PublishAttempt.create(page, title_text, desc_text)
-            await browser_action(page.bring_to_front)
+            # No bring_to_front here: routine publishing must not
+            # steal OS focus. Only verification surfaces the window.
             if option is not None and await option.get_attribute("data-checked") != "true":
                 return finish({"ok": False, "error": f"visibility {visibility_label} could not be verified; nothing was published"})
             _pending_publish = attempt
@@ -398,7 +399,7 @@ async def _publish_status(attempt: PublishAttempt) -> dict:
         if not attempt.page.is_closed():
             try:
                 if result["status"] == "verification_required":
-                    await browser_action(attempt.page.bring_to_front)
+                    await bring_page_to_front(attempt.page, "manual verification")
                 remaining = max(
                     0, int(PENDING_PUBLISH_TTL_SECONDS - attempt.age_seconds())
                 )

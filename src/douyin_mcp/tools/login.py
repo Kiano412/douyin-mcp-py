@@ -8,7 +8,7 @@ import time
 from mcp.server.fastmcp import Image
 
 from .. import selectors as sel
-from ..browser import BROWSER, goto
+from ..browser import BROWSER, bring_page_to_front, goto
 from ..config import CONFIG
 from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError
 
@@ -96,9 +96,11 @@ async def get_login_qrcode(surface: str = "creator") -> list:
     quickly (typically a few minutes); call again for a fresh one.
     """
     url = _surface_url(surface)
-    page = await BROWSER.new_page()
+    page = await BROWSER.new_page(foreground=True)
     try:
         await goto(page, url)
+        # QR login needs the user's eyes: surface the window on purpose.
+        await bring_page_to_front(page, "QR login")
         await page.wait_for_timeout(3000)
         info = await _detect_login(page)
         if info["logged_in"]:

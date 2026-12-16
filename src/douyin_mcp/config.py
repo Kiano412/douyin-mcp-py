@@ -27,6 +27,12 @@ class Config:
     channel: str | None = field(
         default_factory=lambda: os.environ.get("DOUYIN_BROWSER_CHANNEL") or None
     )
+    # Headed but polite: keep the browser window from stealing OS focus
+    # during automation. Login / verification pages may still come to
+    # the front on purpose. Set DOUYIN_AVOID_FOCUS_STEAL=0 to disable.
+    avoid_focus_steal: bool = field(
+        default_factory=lambda: _env_bool("DOUYIN_AVOID_FOCUS_STEAL", True)
+    )
     profile_dir: Path = field(
         default_factory=lambda: Path(
             os.environ.get("DOUYIN_PROFILE_DIR", PROJECT_ROOT / "data" / "browser-profile")

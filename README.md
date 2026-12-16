@@ -80,7 +80,7 @@ export DOUYIN_MCP_TOKEN="$(openssl rand -hex 24)"   # 只放环境变量，别�
 
 常用环境变量：`DOUYIN_HEADLESS=1`（默认 0，方便本地扫码看窗口）、
 `DOUYIN_BROWSER_CHANNEL=chrome`、`DOUYIN_MEDIA_DIR`、`DOUYIN_PROFILE_DIR`、
-`DOUYIN_HTTP_PORT`。
+`DOUYIN_HTTP_PORT`、`DOUYIN_AVOID_FOCUS_STEAL`（默认 1）。
 
 ## MCP 客户端配置示例
 
@@ -98,6 +98,15 @@ export DOUYIN_MCP_TOKEN="$(openssl rand -hex 24)"   # 只放环境变量，别�
   }
 }
 ```
+
+## 不抢焦点（有头模式）
+
+默认保持有头窗口，但自动化不抢操作系统焦点：常规发布/搜索/查状态
+不会把 Chrome 弹到前台，窗口在后台也能正常渲染（已关后台节流、
+页面 focus 模拟；Windows 上启动/开新标签后会把焦点还给原窗口）。
+只有扫码登录和需要本人手动验证时，窗口才会主动弹到前台提醒。
+不想用这个行为可设 `DOUYIN_AVOID_FOCUS_STEAL=0` 恢复原样；
+它不是最小化、也不是无头，窗口仍是正常可见窗口。
 
 ## 扫码登录流程
 

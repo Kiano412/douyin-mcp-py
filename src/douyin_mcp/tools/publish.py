@@ -5,7 +5,6 @@ page, and it requires the single-use token issued by prepare_*.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import re
 import time
@@ -15,7 +14,7 @@ from playwright.async_api import Error
 from .. import selectors as sel
 from ..browser import BROWSER, browser_action, goto
 from ..config import CONFIG
-from ..safety import CONFIRM_STORE, SafetyError, resolve_media_file
+from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError, resolve_media_file
 from .cover import (
     CoverResponseCapture,
     handle_cover_dialog,
@@ -29,8 +28,15 @@ log = logging.getLogger(__name__)
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 VIDEO_EXTS = {".mp4", ".mov", ".webm"}
 VISIBILITY_LABELS = {"private": "仅自己可见", "public": "公开"}
-_publish_lock = asyncio.Lock()
+# Shared with delete_cookies (see safety.OPERATION_LOCK): a logout can
+# never land while a publish flow is running.
+_publish_lock = OPERATION_LOCK
 _pending_publish: PublishAttempt | None = None
+# A pending (unconfirmed / awaiting verification) submission blocks new
+# publishes, but only for this long. After the TTL it is cleared so one
+# stuck submission cannot block publishing forever; the caller is told
+# to verify in content management before resubmitting (duplicate risk).
+PENDING_PUBLISH_TTL_SECONDS = 30 * 60
 
 
 def _validate_files(paths: list[str], allowed_exts: set[str], kind: str) -> list[str]:
@@ -65,8 +71,13 @@ def _prepare_cover(cover: str | None, implicit_candidate: str | None) -> tuple[s
 
 
 def _validate_visibility(visibility: str) -> None:
-    if visibility != "default" and visibility not in VISIBILITY_LABELS:
-        raise SafetyError("visibility must be 'default', 'private', or 'public'")
+    # No "default"/unset option: leaving visibility unset publishes with
+    # the account default (usually public), which is exactly the accident
+    # the private-by-default rule exists to prevent.
+    if visibility not in VISIBILITY_LABELS:
+        raise SafetyError(
+            "visibility must be 'private' (default) or 'public' (explicit)"
+        )
 
 
 async def prepare_publish_image_text(
@@ -75,14 +86,17 @@ async def prepare_publish_image_text(
     description: str = "",
     tags: list[str] | None = None,
     cover: str | None = None,
-    visibility: str = "default",
+    visibility: str = "private",
 ) -> dict:
     """Validate an image-text post and return a preview + confirm token.
 
     Does NOT publish anything. Review the preview, then call
     confirm_publish_image_text with the token within 10 minutes.
-    Optional ``cover`` is a media-dir-relative cover image (jpg/png).
-    Set visibility to "private" for 仅自己可见 or "public" for 公开.
+    Optional ``cover`` is a media-dir-relative cover image (jpg/png);
+    if it cannot be applied at publish time, publishing aborts instead
+    of silently using the default cover.
+    Visibility defaults to "private" (仅自己可见); pass "public"
+    explicitly to publish publicly.
     """
     _validate_visibility(visibility)
     files = _validate_files(images, IMAGE_EXTS, "image")
@@ -113,12 +127,15 @@ async def prepare_publish_video(
     description: str = "",
     tags: list[str] | None = None,
     cover: str | None = None,
-    visibility: str = "default",
+    visibility: str = "private",
 ) -> dict:
     """Validate a video post and return a preview + confirm token.
 
-    Optional ``cover`` is a media-dir-relative cover image (jpg/png).
-    Set visibility to "private" for 仅自己可见 or "public" for 公开.
+    Optional ``cover`` is a media-dir-relative cover image (jpg/png);
+    if it cannot be applied at publish time, publishing aborts instead
+    of silently using the default cover.
+    Visibility defaults to "private" (仅自己可见); pass "public"
+    explicitly to publish publicly.
     """
     _validate_visibility(visibility)
     files = _validate_files([video], VIDEO_EXTS, "video")
@@ -264,9 +281,23 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             if desc_text and not await _fill_first(page, sel.DESC_INPUT_SELECTORS, desc_text):
                 return finish({"ok": False, "error": "description field not found; nothing was published"})
             cover_path = payload.get("cover")
-            if cover_path:
-                await maybe_open_cover_editor(page, cover_path)
-            cover_result = await handle_cover_dialog(page, cover_path, CONFIG)
+            if cover_path and not await maybe_open_cover_editor(page, cover_path):
+                # Explicit cover was never fed into the cover editor.
+                # Abort with a clear error; do not silently publish with
+                # the default cover.
+                shot = _screenshot(page, "cover-not-applied")
+                await page.screenshot(path=str(shot))
+                return finish({
+                    "ok": False,
+                    "error": (
+                        "explicit cover could not be applied: cover editor "
+                        "did not open or accept the file; nothing was published"
+                    ),
+                    "screenshot": str(shot),
+                })
+            cover_result = await handle_cover_dialog(
+                page, cover_path, CONFIG, explicit_cover=bool(cover_path)
+            )
         if not cover_result["ok_to_publish"]:
             shot = _screenshot(page, "cover-failed")
             await page.screenshot(path=str(shot))
@@ -317,6 +348,49 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             await page.close()
 
 
+async def _clear_pending(attempt: PublishAttempt) -> None:
+    """Drop the pending submission and close its page. Lock must be held."""
+    global _pending_publish
+    if _pending_publish is attempt:
+        _pending_publish = None
+    if not attempt.page.is_closed():
+        try:
+            await attempt.page.close()
+        except Error:
+            pass
+
+
+async def _expire_pending_if_needed() -> dict | None:
+    """Clear a pending submission older than the TTL. Lock must be held.
+
+    Returns an explanatory result dict when one was expired, else None.
+    Expiry only unblocks future publishes; it does NOT prove the
+    submission failed, so the message warns about duplicate risk.
+    """
+    attempt = _pending_publish
+    if attempt is None or attempt.age_seconds() < PENDING_PUBLISH_TTL_SECONDS:
+        return None
+    await _clear_pending(attempt)
+    log.warning(
+        "pending publish %s expired after %.0fs and was cleared",
+        attempt.publish_id, attempt.age_seconds(),
+    )
+    return {
+        "ok": False,
+        "status": "pending_expired",
+        "publish_id": attempt.publish_id,
+        "title": attempt.title,
+        "submitted_at": attempt.submitted_at,
+        "message": (
+            "The earlier submission stayed unconfirmed past the "
+            f"{PENDING_PUBLISH_TTL_SECONDS // 60}-minute pending TTL and was "
+            "cleared so publishing is no longer blocked. It may still have "
+            "been published: check content management for this title before "
+            "submitting anything similar, to avoid a duplicate post."
+        ),
+    }
+
+
 async def _publish_status(attempt: PublishAttempt) -> dict:
     global _pending_publish
     result = await attempt.status()
@@ -325,7 +399,20 @@ async def _publish_status(attempt: PublishAttempt) -> dict:
             try:
                 if result["status"] == "verification_required":
                     await browser_action(attempt.page.bring_to_front)
-                return {**result, "browser_open": True}
+                remaining = max(
+                    0, int(PENDING_PUBLISH_TTL_SECONDS - attempt.age_seconds())
+                )
+                return {
+                    **result,
+                    "browser_open": True,
+                    "pending_expires_in_seconds": remaining,
+                    "hint": (
+                        "Resolve verification, then re-check. If this stays "
+                        "unconfirmed, it auto-clears at the pending TTL, or "
+                        "call check_publish_status(publish_id, force_clear=True) "
+                        "after verifying in content management."
+                    ),
+                }
             except Error:
                 if not attempt.page.is_closed():
                     raise
@@ -336,17 +423,50 @@ async def _publish_status(attempt: PublishAttempt) -> dict:
     return result
 
 
-async def check_publish_status(publish_id: str) -> dict:
-    """Check the existing submission after the user completes verification. Never resubmits."""
+async def check_publish_status(publish_id: str, force_clear: bool = False) -> dict:
+    """Check the existing submission after the user completes verification. Never resubmits.
+
+    With ``force_clear=True`` the pending submission is abandoned instead
+    of checked: its page is closed and later publishes are unblocked.
+    WARNING: force-clearing does not undo anything — the submission may
+    already have been published. Only force-clear after checking content
+    management yourself, and do not blindly resubmit the same post.
+    """
     async with _publish_lock:
+        expired = await _expire_pending_if_needed()
+        if expired is not None and expired["publish_id"] == publish_id:
+            return expired
         if _pending_publish is None or _pending_publish.publish_id != publish_id:
             return {"ok": False, "status": "no_pending_publish",
                     "message": "No matching submission in this server process. Check content management before resubmitting."}
+        if force_clear:
+            attempt = _pending_publish
+            await _clear_pending(attempt)
+            log.warning("pending publish %s force-cleared by caller", publish_id)
+            return {
+                "ok": False,
+                "status": "force_cleared",
+                "publish_id": publish_id,
+                "title": attempt.title,
+                "submitted_at": attempt.submitted_at,
+                "message": (
+                    "Pending submission abandoned and publishing unblocked. "
+                    "WARNING: it may already have been published — verify in "
+                    "content management before submitting anything similar, "
+                    "to avoid a duplicate post."
+                ),
+            }
         return await _publish_status(_pending_publish)
 
 
 async def _confirm_publish(confirm_token: str, kind: str) -> dict:
     async with _publish_lock:
+        expired = await _expire_pending_if_needed()
+        if expired is not None:
+            # Do not consume the token: report the expiry first so the
+            # caller can verify in content management, then confirm again.
+            return {**expired, "status": "previous_submission_expired",
+                    "previous": expired}
         if _pending_publish is not None:
             existing = await _publish_status(_pending_publish)
             return {"ok": False, "status": "previous_submission", "previous": existing,

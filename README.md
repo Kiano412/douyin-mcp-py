@@ -14,8 +14,10 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 - 登录态保存在 `data/browser-profile/`，等同于账号凭证：不要提交到
   Git、不要分享、不要让别人访问。HTTP 模式只监听 127.0.0.1 且强制
   Bearer token，但仍不应暴露到局域网/公网。
-- 发布是两步式（prepare → confirm）。图文、文章和视频都可指定
-  `visibility="private"`（仅自己可见）或 `visibility="public"`（公开），文章默认仅自己可见。
+- 发布是两步式（prepare → confirm）。图文、文章和视频的可见范围
+  **默认 `visibility="private"`（仅自己可见）**；公开必须显式传
+  `visibility="public"`。没有“不设置/跟随账号默认”的选项，避免漏传
+  参数时按账号默认（通常公开）发出。
 
 ## 工具清单
 
@@ -24,14 +26,15 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | `check_login_status(surface)` | surface=creator/web，判断是否已登录，尽量返回昵称 |
 | `get_login_qrcode(surface)` | 截取登录二维码返回图片；找不到时返回整页截图调试 |
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
-| `prepare_publish_image_text(title, images, description, tags, cover=None, visibility='default')` | 校验媒体文件，返回预览 + 一次性确认 token；cover 为可选封面图（jpg/png）；visibility='private' 为仅自己可见 |
+| `prepare_publish_image_text(title, images, description, tags, cover=None, visibility='private')` | 校验媒体文件，返回预览 + 一次性确认 token；cover 为可选封面图（jpg/png），应用失败则中止发布不静默降级；默认仅自己可见，公开需显式 visibility='public' |
 | `confirm_publish_image_text(confirm_token)` | 带 token 才真正上传发布图文 |
-| `prepare_publish_video(title, video, description, tags, cover=None, visibility='default')` | 同上，视频版 |
+| `prepare_publish_video(title, video, description, tags, cover=None, visibility='private')` | 同上，视频版 |
 | `confirm_publish_video(confirm_token)` | 带 token 才真正上传发布视频 |
 | `prepare_publish_article(title, body, cover, summary='', visibility='private')` | 预演纯文字文章，正文至少 100 字，需要 JPG 或 PNG 封面 |
 | `confirm_publish_article(confirm_token)` | 带 token 提交文章 |
-| `check_publish_status(publish_id)` | 查询同一次发布的结果，适用于用户手动验证后核对作品状态 |
-| `delete_cookies()` | 清除浏览器 profile（退出登录） |
+| `check_publish_status(publish_id, force_clear=False)` | 查询同一次发布的结果；force_clear=True 放弃挂起的提交并解除阻塞（先自行在作品管理核对，防重复发布） |
+| `prepare_delete_cookies()` | 预演退出登录，返回一次性确认 token（不实际退出） |
+| `delete_cookies(confirm_token)` | 带 token 才清除浏览器 profile（退出登录）；与发布共用同一把锁，有挂起提交时拒绝执行 |
 
 媒体文件必须放在 `data/media/` 内（防路径穿越），prepare 时传相对路径
 如 `cover.jpg`。
@@ -43,6 +46,10 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 服务进程与浏览器窗口运行，在原窗口完成短信验证或原设备扫码。然后调用
 `check_publish_status(publish_id)` 查询。若返回 `unconfirmed`，可稍后再查，
 或在作品管理中核对。关闭发布标签页后仍可用原 ID 做一次最后查询。
+挂起的提交最多阻塞后续发布 30 分钟，超时自动清除并返回
+`pending_expired`；也可以在作品管理核对后用
+`check_publish_status(publish_id, force_clear=True)` 提前放弃。两种情况
+都不代表提交失败，重新提交前务必先核对，避免重复发布。
 
 ## 本地安装
 
@@ -117,7 +124,10 @@ export DOUYIN_MCP_TOKEN="$(openssl rand -hex 24)"   # 只放环境变量，别�
   日志里也会打 warning。复现封面问题时先看这里。
 - **弹窗处理**：发布前检测封面编辑弹窗，轮询等待上传完成；失败
   自动重试一次（重新选择封面图）；仍失败按策略降级或中止，
-  不会无限重试，也不会带着弹窗点发布。
+  不会无限重试，也不会带着弹窗点发布。**显式传入的 cover 例外**：
+  喂不进封面编辑器、或重试后仍无法确认已应用时，直接中止发布并
+  明确报错，绝不静默改用默认封面；封面文件只喂弹窗内的文件输入框，
+  不会误替换图文自身的素材。
 - **prepare 预校验**：显式传入的 `cover` 在 prepare 阶段校验格式
   （按文件头识别，webp/gif 等直接报错提示转 jpg/png）、大小与
   比例（3:4 或 4:3 之外给警告）。未传 cover 时对第一张图做同样的
@@ -127,7 +137,7 @@ export DOUYIN_MCP_TOKEN="$(openssl rand -hex 24)"   # 只放环境变量，别�
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `DOUYIN_COVER_POLICY` | `fallback` | `fallback`=封面失败时关弹窗用默认封面继续发布；`abort`=中止不发布并截图 |
+| `DOUYIN_COVER_POLICY` | `fallback` | 仅对抖音自动弹出的隐式封面生效：`fallback`=失败时关弹窗用默认封面继续发布；`abort`=中止不发布并截图。显式 cover 失败一律中止 |
 | `DOUYIN_COVER_WAIT_TIMEOUT_MS` | `30000` | 等待封面上传完成的最长毫秒数 |
 | `DOUYIN_COVER_POLL_INTERVAL_MS` | `500` | 弹窗状态轮询间隔 |
 | `DOUYIN_COVER_MAX_RETRIES` | `1` | 封面失败重试次数（钳制 0–2） |
@@ -136,7 +146,7 @@ export DOUYIN_MCP_TOKEN="$(openssl rand -hex 24)"   # 只放环境变量，别�
 
 - 选择器是基于公开页面结构的最佳猜测，抖音改版即失效；工具会降级
   返回截图/原始文本便于调试，修 `src/douyin_mcp/selectors.py` 即可。
-- 不能设置定时发布/话题选择器（话题以 #文本 拼进描述）；图文可设 visibility='private'（仅自己可见，发布前校验选中状态）；
+- 不能设置定时发布/话题选择器（话题以 #文本 拼进描述）；可见范围默认仅自己可见、公开需显式指定，发布前校验选中状态；
   封面可传 `cover` 参数并有失败降级（见上），但封面编辑器选择器
   仍是最佳猜测，抖音改版时先看返回的截图与 `cover.responses`。
 - 云端不可用（风控），定位本地单账号使用；多账号需多实例隔离 profile。

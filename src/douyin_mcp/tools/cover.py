@@ -266,8 +266,16 @@ def validate_cover_image(path: str | Path) -> dict:
 
 # Dialog states: no_dialog / uploading / success / failed / timeout
 # Actions: proceed / wait / retry / close_default / abort
-def decide_cover_action(state: str, attempt: int, max_retries: int, policy: str) -> str:
-    """Pure decision logic, unit-testable without a browser."""
+def decide_cover_action(
+    state: str, attempt: int, max_retries: int, policy: str,
+    explicit_cover: bool = False,
+) -> str:
+    """Pure decision logic, unit-testable without a browser.
+
+    An explicitly prepared cover is never silently dropped: once retries
+    are exhausted, failure/timeout aborts the publish regardless of the
+    fallback policy (which only applies to Douyin's implicit cover).
+    """
     if state in ("no_dialog", "success"):
         return "proceed"
     if state == "uploading":
@@ -275,7 +283,7 @@ def decide_cover_action(state: str, attempt: int, max_retries: int, policy: str)
     # failed / timeout
     if attempt < max_retries:
         return "retry"
-    return "abort" if policy == "abort" else "close_default"
+    return "abort" if explicit_cover or policy == "abort" else "close_default"
 
 
 async def _any_visible(page, selectors: list[str]) -> bool:
@@ -338,6 +346,11 @@ async def _retry_cover_upload(page, cover_path: str | None) -> bool:
     """One retry: re-select the cover file if we have one, else click a
     retry/re-upload button if the dialog offers one."""
     if cover_path:
+        # Never feed the cover file when no cover dialog is present: the
+        # only file inputs then belong to the post itself, and setting
+        # files on one would replace the post's media with the cover.
+        if await _dialog_state(page) == "no_dialog":
+            return False
         for selector in sel.COVER_FILE_INPUT_SELECTORS:
             try:
                 el = page.locator(selector).first
@@ -359,12 +372,17 @@ async def _close_dialog_default(page) -> bool:
         return False
 
 
-async def handle_cover_dialog(page, cover_path: str | None, config) -> dict:
+async def handle_cover_dialog(
+    page, cover_path: str | None, config, explicit_cover: bool = False
+) -> dict:
     """Detect and resolve the cover-editor dialog before publishing.
 
     Bounded: poll until success/failure/timeout, retry at most
     ``config.cover_max_retries`` times, then fall back to closing the
     dialog (default cover) or abort, per ``config.cover_policy``.
+    With ``explicit_cover=True`` the fallback is disabled: if the cover
+    the user prepared cannot be confirmed applied, publishing aborts
+    with an explicit error instead of silently using the default cover.
     Returns {state, action, attempts, ok_to_publish, detail}.
     """
     attempt = 0
@@ -377,7 +395,8 @@ async def handle_cover_dialog(page, cover_path: str | None, config) -> dict:
         if state == "uploading":
             state = "timeout"
         action = decide_cover_action(
-            state, attempt, config.cover_max_retries, config.cover_policy
+            state, attempt, config.cover_max_retries, config.cover_policy,
+            explicit_cover=explicit_cover,
         )
         log.info("cover dialog state=%s attempt=%d action=%s", state, attempt, action)
         if action == "proceed":
@@ -390,7 +409,12 @@ async def handle_cover_dialog(page, cover_path: str | None, config) -> dict:
             if await _retry_cover_upload(page, cover_path):
                 continue
             # Could not even trigger a retry: fall through to policy.
-            action = "abort" if config.cover_policy == "abort" else "close_default"
+            # An explicit cover that cannot even be re-fed aborts.
+            action = (
+                "abort"
+                if explicit_cover or config.cover_policy == "abort"
+                else "close_default"
+            )
         if action == "close_default":
             closed = await _close_dialog_default(page)
             await _wait(page, 1000)
@@ -402,15 +426,31 @@ async def handle_cover_dialog(page, cover_path: str | None, config) -> dict:
         # abort
         return {"state": state, "action": "abort", "attempts": attempt,
                 "ok_to_publish": False,
-                "detail": "cover upload failed and policy=abort; nothing published"}
+                "detail": (
+                    "explicit cover could not be confirmed applied; "
+                    "nothing published (fix the cover or prepare without one)"
+                    if explicit_cover
+                    else "cover upload failed and policy=abort; nothing published"
+                )}
 
 
 async def maybe_open_cover_editor(page, cover_path: str) -> bool:
-    """If an explicit cover was prepared but no dialog is open, try to open
-    the cover editor and feed it the file. Best-effort; False = no entry."""
+    """Feed an explicitly prepared cover into the cover editor.
+
+    Returns True only when the file was actually set on a dialog-scoped
+    file input while a cover dialog was present. False means the cover
+    was NOT applied and the caller must abort rather than publish with
+    the default cover.
+    """
     if await _dialog_state(page) != "no_dialog":
         return await _retry_cover_upload(page, cover_path)
-    if await _click_first_text(page, sel.COVER_OPEN_BUTTON_TEXTS):
-        await _wait(page, 1500)
-        return await _retry_cover_upload(page, cover_path)
+    if not await _click_first_text(page, sel.COVER_OPEN_BUTTON_TEXTS):
+        return False
+    # Wait for the dialog to actually appear before feeding the file;
+    # feeding earlier risks hitting the post's own upload input.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        await _wait(page, 500)
+        if await _dialog_state(page) != "no_dialog":
+            return await _retry_cover_upload(page, cover_path)
     return False

@@ -6,6 +6,7 @@ present that token. Nothing is published without an explicit confirm.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import secrets
@@ -78,3 +79,8 @@ class ConfirmStore:
 
 
 CONFIRM_STORE = ConfirmStore()
+
+# Serializes destructive / account-level operations with publishing:
+# confirm_* holds it for the whole publish flow, and delete_cookies
+# must hold it too so a logout can never land mid-publish.
+OPERATION_LOCK = asyncio.Lock()

@@ -72,8 +72,12 @@ COVER_OPEN_BUTTON_TEXTS = ["编辑封面", "设置封面", "更换封面", "选�
 COVER_CONFIRM_BUTTON_TEXTS = ["完成", "确定", "确认", "保存"]
 COVER_CLOSE_BUTTON_TEXTS = ["取消", "关闭", "跳过", "使用默认封面"]
 COVER_RETRY_BUTTON_TEXTS = ["重新上传", "重试", "重新选择"]
+# Dialog-scoped only. A generic image file input would also match the
+# main image-text upload box and could replace the post's own images
+# with the cover file, so it must never be used as a cover fallback.
 COVER_FILE_INPUT_SELECTORS = [
     "[role='dialog'] input[type='file']",
-    "div[class*='cover'] input[type='file']",
-    "input[type='file'][accept*='image']",
+    "[class*='modalOverlay'] input[type='file']",
+    "div[class*='cover-editor'] input[type='file']",
+    "div[class*='coverEditor'] input[type='file']",
 ]

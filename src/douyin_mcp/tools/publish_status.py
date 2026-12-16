@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 from secrets import token_urlsafe
 
 from playwright.async_api import Error, Page
@@ -34,8 +35,8 @@ async def management_status(title: str, description: str = "") -> tuple[int, str
         title_pattern = re.compile(rf"^{re.escape(title)}(?:$|[。\n]{video_suffix})")
         matches = cards.get_by_text(title_pattern).and_(page.locator(":visible"))
         count = await matches.count()
-        if count != 1:
-            return count, ""
+        if count == 0:
+            return 0, ""
         label = await matches.first.evaluate(
             """(element, pattern) => {
                 const status = new RegExp(pattern);
@@ -64,6 +65,13 @@ class PublishAttempt:
     before: tuple[int, str] | None
     publish_id: str
     description: str = ""
+    # Wall-clock submission time (for reporting) and a monotonic stamp
+    # (for pending-TTL expiry; immune to clock changes).
+    submitted_at: float = field(default_factory=time.time)
+    created_at: float = field(default_factory=time.monotonic)
+
+    def age_seconds(self) -> float:
+        return time.monotonic() - self.created_at
 
     @classmethod
     async def create(cls, page: Page, title: str, description: str = "") -> PublishAttempt:
@@ -100,9 +108,16 @@ class PublishAttempt:
         except Error:
             pass  # The browser may close during the verification handoff.
 
-        # An existing post with this title is not proof that this submission succeeded.
+        # An existing post with this title is not proof that this submission
+        # succeeded; a count that grew by exactly one since submission is.
+        # (Previously only 0 -> 1 counted, so reposting an existing title
+        # stayed unconfirmed forever and blocked every later publish.)
         after = await management_status(self.title, self.description)
-        if self.before is not None and self.before[0] == 0 and after and after[0] == 1:
+        if (
+            self.before is not None
+            and after
+            and after[0] == self.before[0] + 1
+        ):
             label = after[1]
             if label in {"审核中", "待审核"}:
                 return {**result, "status": "under_review", "management_status": label}

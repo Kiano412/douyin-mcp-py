@@ -10,6 +10,7 @@ from mcp.server.fastmcp import Image
 from .. import selectors as sel
 from ..browser import BROWSER, goto
 from ..config import CONFIG
+from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError
 
 log = logging.getLogger(__name__)
 
@@ -128,10 +129,67 @@ async def get_login_qrcode(surface: str = "creator") -> list:
         await page.close()
 
 
-async def delete_cookies() -> dict:
-    """Log out completely by wiping the browser profile (login state)."""
-    await BROWSER.wipe_profile()
-    return {"ok": True, "message": "Browser profile wiped; next use needs a fresh QR login."}
+async def prepare_delete_cookies() -> dict:
+    """Preview a logout and return a one-time confirm token.
+
+    Does NOT log out. Review, then call delete_cookies(confirm_token)
+    within 10 minutes. Same two-step pattern as publishing, so a stray
+    or mistaken tool call cannot wipe the login state.
+    """
+    token = CONFIRM_STORE.prepare("delete_cookies", {"action": "wipe_profile"})
+    return {
+        "preview": {
+            "action": "wipe browser profile (log out completely)",
+            "effect": "login state is deleted; next use needs a fresh QR login",
+        },
+        "confirm_token": token,
+        "expires_in_seconds": CONFIRM_STORE.ttl,
+        "next_step": "Review, then call delete_cookies(confirm_token).",
+    }
+
+
+async def delete_cookies(confirm_token: str = "") -> dict:
+    """Log out completely by wiping the browser profile (login state).
+
+    Requires the one-time token from prepare_delete_cookies. Runs under
+    the same lock as publishing, so it can never land mid-publish, and
+    refuses while a submission is still pending verification.
+    """
+    if not confirm_token:
+        return {
+            "ok": False,
+            "status": "confirmation_required",
+            "message": (
+                "delete_cookies is two-step: call prepare_delete_cookies "
+                "first, review the preview, then pass its confirm_token."
+            ),
+        }
+    async with OPERATION_LOCK:
+        # Import here to avoid a module cycle at import time.
+        from . import publish
+
+        expired = await publish._expire_pending_if_needed()
+        if publish._pending_publish is not None:
+            return {
+                "ok": False,
+                "status": "pending_publish",
+                "publish_id": publish._pending_publish.publish_id,
+                "message": (
+                    "A submission is still pending verification; logging "
+                    "out now would strand it. Resolve it via "
+                    "check_publish_status first (or force_clear it after "
+                    "verifying in content management)."
+                ),
+            }
+        try:
+            CONFIRM_STORE.consume(confirm_token, "delete_cookies")
+        except SafetyError as exc:
+            return {"ok": False, "status": "invalid_token", "message": str(exc)}
+        await BROWSER.wipe_profile()
+    result = {"ok": True, "message": "Browser profile wiped; next use needs a fresh QR login."}
+    if expired is not None:
+        result["expired_pending"] = expired
+    return result
 
 
 # Kept for callers that prefer plain base64 text over MCP image content.

@@ -49,6 +49,7 @@ mcp = FastMCP(
 # --- login ---
 mcp.tool()(login.check_login_status)
 mcp.tool()(login.get_login_qrcode)
+mcp.tool()(login.prepare_delete_cookies)
 mcp.tool()(login.delete_cookies)
 
 # --- search ---

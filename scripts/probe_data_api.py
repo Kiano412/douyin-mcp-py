@@ -14,7 +14,8 @@
 
 运行（仓库根目录，先关掉正在运行的 MCP 服务，避免 profile 占用）：
     python scripts/probe_data_api.py
-输出：data/probe/works-<时间戳>.txt 中文数据表，控制台显示作品标题。
+输出：data/probe/works-<时间戳>.txt 中文数据表（含每条作品的状态候选字段值），
+控制台显示作品标题。
 结构报告仍保存在同目录，标题和作品 ID 不写入报告。
 """
 from __future__ import annotations
@@ -77,6 +78,43 @@ def display_count(value) -> str | None:
     return None
 
 
+# 状态类字段：只保留枚举/布尔/数字样例值，用于把「私密/公开/审核」
+# 与接口字段对应起来。标题/ID/链接等敏感键一律跳过。
+STATUS_KEY_HINTS = (
+    "status", "private", "visibility", "visible", "audit", "review",
+    "is_delete", "deleted", "forbidden", "permission", "setting",
+    "self_see", "prohibited", "in_reviewing",
+    "审核", "私密", "可见",
+)
+MAX_STATUS_FIELDS = 24
+
+
+def _is_status_key(key: str) -> bool:
+    k = key.lower()
+    if any(h in k for h in SENSITIVE_KEY_HINTS):
+        return False
+    return any(h in k for h in STATUS_KEY_HINTS)
+
+
+def extract_status_candidates(item, prefix: str = "", depth: int = 0) -> dict:
+    """递归收集状态类标量字段（路径 -> 值），嵌套对象最多下钻 3 层。"""
+    out: dict = {}
+    if not isinstance(item, dict) or depth > 3:
+        return out
+    for key, value in item.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            out.update(extract_status_candidates(value, path, depth + 1))
+        elif _is_status_key(key):
+            if isinstance(value, bool) or isinstance(value, (int, float)):
+                out[path] = value
+            elif isinstance(value, str) and len(value) <= 32:
+                out[path] = value
+        if len(out) >= MAX_STATUS_FIELDS:
+            break
+    return dict(list(out.items())[:MAX_STATUS_FIELDS])
+
+
 def extract_works(body) -> list[dict]:
     """从作品列表提取指标。ID 仅用于内存去重，标题仅用于终端展示。"""
     if not isinstance(body, dict):
@@ -104,7 +142,9 @@ def extract_works(body) -> list[dict]:
         )
         title = " ".join("".join(c if c.isprintable() else " " for c in title).split())[:60]
         identity = item.get("aweme_id") or item.get("id") or item.get("item_id")
-        works.append({"id": str(identity) if identity else None, "title": title, "metrics": metrics})
+        works.append({"id": str(identity) if identity else None, "title": title,
+                      "metrics": metrics,
+                      "status_candidates": extract_status_candidates(item)})
     return works
 
 
@@ -118,6 +158,11 @@ def render_works(works: list[dict], *, show_titles: bool) -> str:
         lines.append("  " + "  |  ".join(
             f"{label} {work['metrics'].get(key) or '未获取'}" for key, label in METRIC_LABELS
         ))
+        candidates = work.get("status_candidates") or {}
+        if candidates:
+            lines.append("  状态候选: " + "  |  ".join(
+                f"{path}={value!r}" for path, value in candidates.items()
+            ))
     return "\n".join(lines)
 
 
@@ -262,6 +307,9 @@ class Probe:
                 for key, value in work["metrics"].items():
                     if value is not None:
                         existing["metrics"][key] = value
+                if work.get("status_candidates"):
+                    existing.setdefault("status_candidates", {}).update(
+                        work["status_candidates"])
             else:
                 if identity:
                     self._work_indexes[identity] = len(self.works)

@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .config import CONFIG
 from .browser import BROWSER
-from .tools import login, publish, search
+from .tools import collect, login, publish, search
 
 logging.basicConfig(
     level=logging.INFO,
@@ -51,6 +51,11 @@ mcp.tool()(login.check_login_status)
 mcp.tool()(login.get_login_qrcode)
 mcp.tool()(login.prepare_delete_cookies)
 mcp.tool()(login.delete_cookies)
+
+# --- collect (read-only) ---
+mcp.tool()(collect.list_works)
+mcp.tool()(collect.get_account_overview)
+mcp.tool()(collect.collect_snapshot)
 
 # --- search ---
 mcp.tool()(search.search_posts)

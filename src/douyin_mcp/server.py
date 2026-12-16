@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .config import CONFIG
 from .browser import BROWSER
-from .tools import collect, login, publish, search, transcript
+from .tools import collect, login, peer, publish, search, transcript
 
 logging.basicConfig(
     level=logging.INFO,
@@ -62,6 +62,10 @@ mcp.tool()(transcript.extract_transcript)
 mcp.tool()(transcript.collect_favorites)
 mcp.tool()(transcript.transcribe_media)
 mcp.tool()(transcript.list_transcripts)
+
+# --- peer brand data （同类品牌数据） ---
+mcp.tool()(peer.collect_peer_data)
+mcp.tool()(peer.analyze_peer_data)
 
 # --- search ---
 mcp.tool()(search.search_posts)

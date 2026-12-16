@@ -12,6 +12,7 @@ from playwright.async_api import Error, Page
 from ..browser import BROWSER, browser_action
 from ..config import CONFIG
 from ..selectors import CREATOR_MANAGE
+from .work_status import find_work_matches, map_work_status
 
 log = logging.getLogger(__name__)
 
@@ -19,12 +20,42 @@ VERIFICATION_TEXT = re.compile(r"接收短信验证码|使用原设备扫码|为
 REVIEW_TEXT = re.compile(r"审核中|待审核|审核通过|已发布|审核未通过|审核不通过|发布失败|私密")
 
 
-async def management_status(title: str, description: str = "") -> tuple[int, str] | None:
-    """Read visible title matches and their nearest unambiguous status label."""
+WORK_LIST_PATH = "/janus/douyin/creator/pc/work_list"
+
+
+async def management_status(title: str, description: str = "") -> dict | None:
+    """Count title matches in content management and read their status.
+
+    Primary source: the work_list API response the page itself makes
+    (passively intercepted; no forged requests). Its status object
+    carries is_private/private_status/in_reviewing/is_prohibited, which
+    map to publish/audit/visibility. DOM label scraping is the fallback
+    when the API response is not seen. Public works often show no DOM
+    label, which is why label-only checks returned "listed".
+    Returns {"count", "label", "work_status"} or None if unreadable.
+    """
     page = None
+    payloads: list[dict] = []
+
+    async def on_response(response):
+        if WORK_LIST_PATH in response.url:
+            try:
+                payloads.append(await response.json())
+            except Exception:
+                pass
+
     try:
         page = await BROWSER.new_page()
+        page.on("response", on_response)
         await browser_action(page.goto, CREATOR_MANAGE, wait_until="domcontentloaded", timeout=10000)
+        for _ in range(25):
+            if payloads:
+                break
+            await page.wait_for_timeout(200)
+        if payloads:
+            matches = find_work_matches(payloads[-1], title, description)
+            work_status = map_work_status(matches[0]) if matches else None
+            return {"count": len(matches), "label": "", "work_status": work_status}
         cards = page.locator("article[class*='creator-work-card']")
         ready = cards.or_(page.get_by_text("没有更多作品", exact=True))
         await ready.first.wait_for(state="visible", timeout=5000)
@@ -36,7 +67,7 @@ async def management_status(title: str, description: str = "") -> tuple[int, str
         matches = cards.get_by_text(title_pattern).and_(page.locator(":visible"))
         count = await matches.count()
         if count == 0:
-            return 0, ""
+            return {"count": 0, "label": "", "work_status": None}
         label = await matches.first.evaluate(
             """(element, pattern) => {
                 const status = new RegExp(pattern);
@@ -49,7 +80,7 @@ async def management_status(title: str, description: str = "") -> tuple[int, str
             REVIEW_TEXT.pattern,
             timeout=3000,
         )
-        return count, label
+        return {"count": count, "label": label, "work_status": None}
     except Error:
         log.info("Could not read content management for publication verification")
         return None
@@ -62,7 +93,7 @@ async def management_status(title: str, description: str = "") -> tuple[int, str
 class PublishAttempt:
     page: Page
     title: str
-    before: tuple[int, str] | None
+    before: dict | None
     publish_id: str
     description: str = ""
     # Wall-clock submission time (for reporting) and a monotonic stamp
@@ -116,9 +147,16 @@ class PublishAttempt:
         if (
             self.before is not None
             and after
-            and after[0] == self.before[0] + 1
+            and after["count"] == self.before["count"] + 1
         ):
-            label = after[1]
+            work_status = after.get("work_status")
+            if work_status:
+                if work_status["audit_status"] == "pending":
+                    return {**result, "status": "under_review", **work_status}
+                if work_status["audit_status"] == "rejected":
+                    return {**result, "status": "failed", **work_status}
+                return {**result, "ok": True, "status": "published", **work_status}
+            label = after["label"]
             if label in {"审核中", "待审核"}:
                 return {**result, "status": "under_review", "management_status": label}
             if label in {"审核未通过", "审核不通过", "发布失败"}:

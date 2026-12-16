@@ -15,7 +15,7 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
   Git、不要分享、不要让别人访问。HTTP 模式只监听 127.0.0.1 且强制
   Bearer token，但仍不应暴露到局域网/公网。
 - 发布是两步式（prepare → confirm）。图文、文章和视频都可指定
-  `visibility="private"`（仅自己可见），文章默认仅自己可见。
+  `visibility="private"`（仅自己可见）或 `visibility="public"`（公开），文章默认仅自己可见。
 
 ## 工具清单
 
@@ -28,13 +28,15 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | `confirm_publish_image_text(confirm_token)` | 带 token 才真正上传发布图文 |
 | `prepare_publish_video(title, video, description, tags, cover=None, visibility='default')` | 同上，视频版 |
 | `confirm_publish_video(confirm_token)` | 带 token 才真正上传发布视频 |
-| `prepare_publish_article(title, body, cover, summary='', visibility='private')` | 预演纯文字文章，创作者中心要求 JPG 或 PNG 封面 |
+| `prepare_publish_article(title, body, cover, summary='', visibility='private')` | 预演纯文字文章，正文至少 100 字，需要 JPG 或 PNG 封面 |
 | `confirm_publish_article(confirm_token)` | 带 token 提交文章 |
 | `check_publish_status(publish_id)` | 查询同一次发布的结果，适用于用户手动验证后核对作品状态 |
 | `delete_cookies()` | 清除浏览器 profile（退出登录） |
 
 媒体文件必须放在 `data/media/` 内（防路径穿越），prepare 时传相对路径
 如 `cover.jpg`。
+
+浏览器导航、点击、输入和上传前会等待随机的 0.8–1.5 秒。
 
 发布时如果抖音要求本人验证，请以 `DOUYIN_HEADLESS=0` 启动 MCP 服务。
 `confirm_*` 返回 `verification_required` 和 `publish_id` 后，保持同一个 MCP

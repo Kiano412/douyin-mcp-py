@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 
 from playwright.async_api import Error
 
 from .. import selectors as sel
-from ..browser import BROWSER, goto
+from ..browser import BROWSER, browser_action, goto
 from ..config import CONFIG
 from ..safety import CONFIRM_STORE, SafetyError, resolve_media_file
 from .cover import (
@@ -27,6 +28,7 @@ log = logging.getLogger(__name__)
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 VIDEO_EXTS = {".mp4", ".mov", ".webm"}
+VISIBILITY_LABELS = {"private": "仅自己可见", "public": "公开"}
 _publish_lock = asyncio.Lock()
 _pending_publish: PublishAttempt | None = None
 
@@ -63,8 +65,8 @@ def _prepare_cover(cover: str | None, implicit_candidate: str | None) -> tuple[s
 
 
 def _validate_visibility(visibility: str) -> None:
-    if visibility not in {"default", "private"}:
-        raise SafetyError("visibility must be 'default' or 'private'")
+    if visibility != "default" and visibility not in VISIBILITY_LABELS:
+        raise SafetyError("visibility must be 'default', 'private', or 'public'")
 
 
 async def prepare_publish_image_text(
@@ -80,7 +82,7 @@ async def prepare_publish_image_text(
     Does NOT publish anything. Review the preview, then call
     confirm_publish_image_text with the token within 10 minutes.
     Optional ``cover`` is a media-dir-relative cover image (jpg/png).
-    ``visibility`` is "default" (page default) or "private" (仅自己可见).
+    Set visibility to "private" for 仅自己可见 or "public" for 公开.
     """
     _validate_visibility(visibility)
     files = _validate_files(images, IMAGE_EXTS, "image")
@@ -116,7 +118,7 @@ async def prepare_publish_video(
     """Validate a video post and return a preview + confirm token.
 
     Optional ``cover`` is a media-dir-relative cover image (jpg/png).
-    Set visibility to "private" for 仅自己可见.
+    Set visibility to "private" for 仅自己可见 or "public" for 公开.
     """
     _validate_visibility(visibility)
     files = _validate_files([video], VIDEO_EXTS, "video")
@@ -149,8 +151,8 @@ async def prepare_publish_article(
     title, body, summary = title.strip(), body.strip(), summary.strip()
     if not title or len(title) > 30:
         raise SafetyError("article title must contain 1 to 30 characters")
-    if not body or len(body) > 20000:
-        raise SafetyError("article body must contain 1 to 20000 characters")
+    if not 100 <= len(body) <= 20000:
+        raise SafetyError("文章正文须为 100–20,000 字")
     if len(summary) > 30:
         raise SafetyError("article summary must contain at most 30 characters")
     if not cover.strip():
@@ -172,8 +174,8 @@ async def _fill_first(page, selectors: list[str], text: str) -> bool:
         try:
             el = page.locator(selector).first
             if await el.count() > 0 and await el.is_visible():
-                await el.click()
-                await el.fill(text)
+                await browser_action(el.click)
+                await browser_action(el.fill, text)
                 return True
         except Exception:
             continue
@@ -187,21 +189,21 @@ def _screenshot(page, name: str):
 
 async def _fill_article(page, payload: dict) -> dict:
     """Fill the article and require its cover editor to finish before submission."""
-    await page.get_by_text("发布文章", exact=True).click()
-    await page.get_by_role("button", name="我要发文", exact=True).click()
-    await page.get_by_placeholder("请输入文章标题", exact=False).fill(payload["title"])
+    await browser_action(page.get_by_text("发布文章", exact=True).click)
+    await browser_action(page.get_by_role("button", name="我要发文", exact=True).click)
+    await browser_action(page.get_by_placeholder("请输入文章标题", exact=False).fill, payload["title"])
     if payload["summary"]:
-        await page.get_by_placeholder("添加内容摘要", exact=False).fill(payload["summary"])
+        await browser_action(page.get_by_placeholder("添加内容摘要", exact=False).fill, payload["summary"])
     editor = page.get_by_role("textbox").and_(page.locator("[contenteditable='true']"))
-    await editor.fill(payload["body"])
+    await browser_action(editor.fill, payload["body"])
 
     async with page.expect_file_chooser(timeout=10000) as chooser:
-        await page.get_by_text("点击上传封面图", exact=True).click(timeout=10000)
-    await (await chooser.value).set_files(payload["cover"])
+        await browser_action(page.get_by_text("点击上传封面图", exact=True).click, timeout=8000)
+    await browser_action((await chooser.value).set_files, payload["cover"])
     dialog = page.locator("[class*='modalOverlay']:has-text('编辑封面')")
     complete = dialog.get_by_role("button", name="完成", exact=True)
     for attempt in range(CONFIG.cover_max_retries + 1):
-        await complete.click(timeout=10000)
+        await browser_action(complete.click, timeout=10000)
         try:
             await dialog.wait_for(state="hidden", timeout=CONFIG.cover_wait_timeout_ms)
             return {"ok_to_publish": True, "detail": "article cover editor completed", "attempts": attempt + 1}
@@ -245,7 +247,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             cover_result = await _fill_article(page, payload)
         else:
             if kind == "image_text":
-                await page.get_by_text("发布图文", exact=True).first.click()
+                await browser_action(page.get_by_text("发布图文", exact=True).first.click)
                 upload = page.locator("input[type='file'][accept*='image']").first
                 files = payload["images"]
             else:
@@ -253,7 +255,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 files = [payload["video"]]
             if not await upload.count():
                 return finish({"ok": False, "error": "media upload input not found", "url": page.url})
-            await upload.set_input_files(files)
+            await browser_action(upload.set_input_files, files)
             await page.locator(", ".join(sel.TITLE_INPUT_SELECTORS)).and_(page.locator(":visible")).first.wait_for()
             await page.wait_for_timeout(8000)
             if not await _fill_first(page, sel.TITLE_INPUT_SELECTORS, title_text):
@@ -274,12 +276,13 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 "screenshot": str(shot),
             })
         option = None
-        if payload.get("visibility") == "private":
-            option = page.locator("label").filter(has_text="仅自己可见").first
+        visibility_label = VISIBILITY_LABELS.get(payload.get("visibility"))
+        if visibility_label:
+            option = page.locator("label").filter(has_text=re.compile(rf"^\s*{visibility_label}\s*$")).first
             if not await option.is_visible():
-                return finish({"ok": False, "error": "private visibility option not found; nothing was published"})
+                return finish({"ok": False, "error": f"visibility option {visibility_label} not found; nothing was published"})
             if await option.get_attribute("data-checked") != "true":
-                await option.click()
+                await browser_action(option.click)
 
         # Select exactly one visible submit button. A click error is ambiguous,
         # so inspect the result instead of trying a second button.
@@ -288,12 +291,12 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             if not await button.is_visible():
                 continue
             attempt = await PublishAttempt.create(page, title_text, desc_text)
-            await page.bring_to_front()
+            await browser_action(page.bring_to_front)
             if option is not None and await option.get_attribute("data-checked") != "true":
-                return finish({"ok": False, "error": "private visibility could not be verified; nothing was published"})
+                return finish({"ok": False, "error": f"visibility {visibility_label} could not be verified; nothing was published"})
             _pending_publish = attempt
             try:
-                await button.click(timeout=10000)
+                await browser_action(button.click, timeout=10000)
                 await page.wait_for_timeout(3000)
             except Error:
                 log.info("Publish click or resulting navigation could not be confirmed")
@@ -321,7 +324,7 @@ async def _publish_status(attempt: PublishAttempt) -> dict:
         if not attempt.page.is_closed():
             try:
                 if result["status"] == "verification_required":
-                    await attempt.page.bring_to_front()
+                    await browser_action(attempt.page.bring_to_front)
                 return {**result, "browser_open": True}
             except Error:
                 if not attempt.page.is_closed():

@@ -8,7 +8,7 @@ from secrets import token_urlsafe
 
 from playwright.async_api import Error, Page
 
-from ..browser import BROWSER
+from ..browser import BROWSER, browser_action
 from ..config import CONFIG
 from ..selectors import CREATOR_MANAGE
 
@@ -23,7 +23,7 @@ async def management_status(title: str, description: str = "") -> tuple[int, str
     page = None
     try:
         page = await BROWSER.new_page()
-        await page.goto(CREATOR_MANAGE, wait_until="domcontentloaded", timeout=10000)
+        await browser_action(page.goto, CREATOR_MANAGE, wait_until="domcontentloaded", timeout=10000)
         cards = page.locator("article[class*='creator-work-card']")
         ready = cards.or_(page.get_by_text("没有更多作品", exact=True))
         await ready.first.wait_for(state="visible", timeout=5000)

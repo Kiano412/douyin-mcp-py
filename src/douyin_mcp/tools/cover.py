@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 
 from .. import selectors as sel
+from ..browser import browser_action
 
 log = logging.getLogger(__name__)
 
@@ -304,7 +305,7 @@ async def _click_first_text(page, texts: list[str]) -> bool:
         try:
             btn = page.get_by_role("button", name=text, exact=False).first
             if await btn.count() > 0 and await btn.is_visible():
-                await btn.click()
+                await browser_action(btn.click)
                 return True
         except Exception:
             continue
@@ -341,7 +342,7 @@ async def _retry_cover_upload(page, cover_path: str | None) -> bool:
             try:
                 el = page.locator(selector).first
                 if await el.count() > 0:
-                    await el.set_input_files(cover_path)
+                    await browser_action(el.set_input_files, cover_path)
                     return True
             except Exception:
                 continue
@@ -352,7 +353,7 @@ async def _close_dialog_default(page) -> bool:
     if await _click_first_text(page, sel.COVER_CLOSE_BUTTON_TEXTS):
         return True
     try:
-        await page.keyboard.press("Escape")
+        await browser_action(page.keyboard.press, "Escape")
         return True
     except Exception:
         return False

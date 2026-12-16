@@ -8,13 +8,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import shutil
+from collections.abc import Awaitable, Callable
+from typing import ParamSpec, TypeVar
 
 from playwright.async_api import BrowserContext, Page, async_playwright
 
 from .config import CONFIG
 
 log = logging.getLogger(__name__)
+P = ParamSpec("P")
+T = TypeVar("T")
+_action_lock = asyncio.Lock()
+
+
+async def browser_action(action: Callable[P, Awaitable[T]], /, *args: P.args, **kwargs: P.kwargs) -> T:
+    """Space out browser actions, including actions from concurrent tool calls."""
+    async with _action_lock:
+        await asyncio.sleep(random.uniform(0.8, 1.5))
+        return await action(*args, **kwargs)
 
 
 class BrowserManager:
@@ -49,7 +62,7 @@ class BrowserManager:
 
     async def new_page(self) -> Page:
         ctx = await self.context()
-        page = await ctx.new_page()
+        page = await browser_action(ctx.new_page)
         page.set_default_timeout(CONFIG.nav_timeout_ms)
         page.set_default_navigation_timeout(CONFIG.nav_timeout_ms)
         return page
@@ -76,7 +89,7 @@ BROWSER = BrowserManager()
 
 async def goto(page: Page, url: str) -> None:
     """Navigate, tolerating slow networks (DOM ready is enough)."""
-    await page.goto(url, wait_until="domcontentloaded")
+    await browser_action(page.goto, url, wait_until="domcontentloaded")
     try:
         await page.wait_for_load_state("networkidle", timeout=8000)
     except Exception:

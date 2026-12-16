@@ -14,8 +14,8 @@
 
 运行（仓库根目录，先关掉正在运行的 MCP 服务，避免 profile 占用）：
     python scripts/probe_data_api.py
-输出：data/probe/probe-<时间戳>.json + 控制台摘要。
-把 JSON 发回前请先自己打开看一遍。
+输出：data/probe/works-<时间戳>.txt 中文数据表，控制台显示作品标题。
+结构报告仍保存在同目录，标题和作品 ID 不写入报告。
 """
 from __future__ import annotations
 
@@ -48,12 +48,134 @@ VERIFY_TEXTS = ("安全验证", "验证码", "滑块", "请完成验证", "账�
 MAX_SCHEMA_DEPTH = 6
 MAX_KEYS_PER_LEVEL = 80
 
+WORK_LIST_PATH = "/janus/douyin/creator/pc/work_list"
+METRIC_LABELS = (
+    ("play", "播放"), ("like", "点赞"), ("comment", "评论"),
+    ("collect", "收藏"), ("share", "分享"),
+)
+METRIC_KEYS = {
+    "play": ("play_count", "view_count"),
+    "like": ("digg_count", "like_count"),
+    "comment": ("comment_count",),
+    "collect": ("collect_count", "favorite_count"),
+    "share": ("share_count", "forward_count"),
+}
+
+
+def display_count(value) -> str | None:
+    """保留接口中的展示精度，缺失值单独标记。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value >= 0:
+        return f"{value:,}"
+    if isinstance(value, str):
+        value = value.strip()
+        if re.fullmatch(r"\d+", value):
+            return f"{int(value):,}"
+        if re.fullmatch(r"\d+(?:\.\d+)?[万亿wWkKmM]", value):
+            return value
+    return None
+
+
+def extract_works(body) -> list[dict]:
+    """从作品列表提取指标。ID 仅用于内存去重，标题仅用于终端展示。"""
+    if not isinstance(body, dict):
+        return []
+    items = body.get("aweme_list") or body.get("items") or []
+    if not isinstance(items, list):
+        return []
+    works = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        stats = item.get("statistics") or item.get("metrics") or {}
+        if not isinstance(stats, dict):
+            stats = {}
+        metrics = {}
+        for name, keys in METRIC_KEYS.items():
+            metrics[name] = next(
+                (count for key in keys if (count := display_count(stats.get(key))) is not None),
+                None,
+            )
+        title = next(
+            (item[k] for k in ("item_title", "desc", "description", "caption")
+             if isinstance(item.get(k), str) and item[k].strip()),
+            "",
+        )
+        title = " ".join("".join(c if c.isprintable() else " " for c in title).split())[:60]
+        identity = item.get("aweme_id") or item.get("id") or item.get("item_id")
+        works.append({"id": str(identity) if identity else None, "title": title, "metrics": metrics})
+    return works
+
+
+def render_works(works: list[dict], *, show_titles: bool) -> str:
+    if not works:
+        return "未采集到作品数据。"
+    lines = []
+    for index, work in enumerate(works, 1):
+        title = f"  {work['title']}" if show_titles and work.get("title") else ""
+        lines.append(f"作品 {index}{title}")
+        lines.append("  " + "  |  ".join(
+            f"{label} {work['metrics'].get(key) or '未获取'}" for key, label in METRIC_LABELS
+        ))
+    return "\n".join(lines)
+
+
+def exact_count(value) -> int | None:
+    """仅对精确整数做汇总，保留万等展示数值的原始精度。"""
+    if isinstance(value, str) and re.fullmatch(r"[\d,]+", value):
+        return int(value.replace(",", ""))
+    return None
+
+
+def render_analysis(works: list[dict], *, show_titles: bool) -> str:
+    if not works:
+        return "暂无作品数据，无法分析。"
+    lines = [f"作品分析（已获取 {len(works)} 条）"]
+    for key, label in METRIC_LABELS:
+        values = [exact_count(work["metrics"].get(key)) for work in works]
+        known = [value for value in values if value is not None]
+        if known:
+            lines.append(
+                f"{label}合计 {sum(known):,}，平均 {sum(known) / len(known):,.1f}"
+                f"（精确数据 {len(known)}/{len(works)} 条）"
+            )
+        else:
+            lines.append(f"{label}暂无可汇总的精确数据")
+    for key, label in (("play", "播放"), ("like", "点赞")):
+        ranked = []
+        for index, work in enumerate(works, 1):
+            value = exact_count(work["metrics"].get(key))
+            if value is not None:
+                ranked.append((value, index, work))
+        ranked.sort(key=lambda row: (-row[0], row[1]))
+        if ranked:
+            lines.append(f"{label}前 3")
+            for value, index, work in ranked[:3]:
+                title = f"  {work['title']}" if show_titles and work.get("title") else ""
+                lines.append(f"  作品 {index}{title}  {label} {value:,}")
+    rates = []
+    for index, work in enumerate(works, 1):
+        metrics = work["metrics"]
+        plays = exact_count(metrics.get("play"))
+        interactions = [exact_count(metrics.get(key)) for key in ("like", "comment", "collect", "share")]
+        if plays and all(value is not None for value in interactions):
+            rates.append((sum(interactions) / plays, index))
+    if rates:
+        rate, index = max(rates, key=lambda row: (row[0], -row[1]))
+        lines.append(f"互动率最高 作品 {index}，{rate:.2%}（{len(rates)} 条数据完整且播放大于零）")
+    return "\n".join(lines)
+
 
 def _is_stat_key(key: str) -> bool:
     k = key.lower()
-    return any(h in k for h in STAT_KEY_HINTS) and not any(
-        h in k for h in SENSITIVE_KEY_HINTS
-    )
+    if any(h in k for h in SENSITIVE_KEY_HINTS):
+        return False
+    if re.search(r"(^|_)(status|type|setting|code|account|preview)(_|$)", k):
+        return False
+    return bool(re.search(
+        r"(^|_)(play|view|like|digg|comment|collect|favorite|share|forward|follower|fans|following|count)(_|$)", k
+    )) or any(h in k for h in ("播放", "点赞", "评论", "收藏", "分享", "粉丝", "获赞"))
 
 
 def summarize_value(key: str, value, depth: int = 0):
@@ -84,7 +206,7 @@ def summarize_value(key: str, value, depth: int = 0):
     if isinstance(value, str):
         out = {"type": "string", "length": len(value)}
         # 统计字段若是字符串（如 "1.2万"），样例对判断口径至关重要
-        if _is_stat_key(key) and len(value) <= 20:
+        if _is_stat_key(key) and len(value) <= 20 and re.fullmatch(r"[\d.,\s]+[万亿wWkKmM%]?", value):
             out["sample"] = value
         return out
     if value is None:
@@ -112,17 +234,57 @@ class Probe:
     def __init__(self) -> None:
         self.responses: list[dict] = []
         self._seen: set[tuple] = set()
+        self.works: list[dict] = []
+        self._work_indexes: dict[str, int] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    def schedule(self, response) -> None:
+        task = asyncio.create_task(self.on_response(response))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def drain(self) -> None:
+        if self._tasks:
+            _, pending = await asyncio.wait(list(self._tasks), timeout=5)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+
+    def collect_works(self, body) -> None:
+        for work in extract_works(body):
+            identity = work.pop("id")
+            if identity and identity in self._work_indexes:
+                index = self._work_indexes[identity]
+                existing = self.works[index]
+                if work["title"]:
+                    existing["title"] = work["title"]
+                for key, value in work["metrics"].items():
+                    if value is not None:
+                        existing["metrics"][key] = value
+            else:
+                if identity:
+                    self._work_indexes[identity] = len(self.works)
+                self.works.append(work)
 
     async def on_response(self, response) -> None:
         try:
             url = response.url
             host = urlparse(url).netloc
-            if "douyin.com" not in host:
+            if host != "douyin.com" and not host.endswith(".douyin.com"):
                 return
             ctype = (response.headers or {}).get("content-type", "")
             if "json" not in ctype:
                 return
             path = urlparse(url).path  # 只留路径，query 全部丢弃
+            # 每一页都处理作品数据，接口结构报告仍按路径去重。
+            body = None
+            if host == "creator.douyin.com" and path == WORK_LIST_PATH and response.status == 200:
+                try:
+                    body = await response.json()
+                    self.collect_works(body)
+                except Exception:
+                    pass
             key = (response.request.method, host, path, response.status)
             if key in self._seen:
                 return
@@ -134,7 +296,8 @@ class Probe:
                 "status": response.status,
             }
             try:
-                body = await response.json()
+                if body is None:
+                    body = await response.json()
             except Exception:
                 entry["json"] = "unparseable"
                 self.responses.append(entry)
@@ -202,13 +365,33 @@ async def visit(page, probe: Probe, name: str, url: str, scrolls: int) -> dict:
         print("   !! 检测到登录/验证提示，停止探针（不重试、不绕过）。")
         state["stopped"] = True
         state["new_responses"] = len(probe.responses) - before
+        await save_stop_screenshot(page, state)
         return state
     for i in range(scrolls):
+        state = await page_state(page)
+        if state["login_prompt"] or state["verify_prompt"]:
+            state["stopped"] = True
+            await save_stop_screenshot(page, state)
+            break
         await page.mouse.wheel(0, 1600)
         await asyncio.sleep(random.uniform(1.5, 3.5))
         print(f"   滚动 {i + 1}/{scrolls}，累计捕获 JSON 接口 {len(probe.responses)} 个")
+        state = await page_state(page)
+        if state["login_prompt"] or state["verify_prompt"]:
+            state["stopped"] = True
+            await save_stop_screenshot(page, state)
+            break
     state["new_responses"] = len(probe.responses) - before
     return state
+
+
+async def save_stop_screenshot(page, state):
+    folder = Path(__file__).resolve().parents[1] / "data" / "probe"
+    folder.mkdir(parents=True, exist_ok=True)
+    shot = folder / f"stopped-{datetime.now():%Y%m%d-%H%M%S}.png"
+    await page.screenshot(path=str(shot))
+    state["stop_screenshot"] = str(shot)
+    print(f"   检测到登录或验证提示，停止。截图保存在 {shot}")
 
 
 async def main() -> int:
@@ -232,13 +415,13 @@ async def main() -> int:
         "note": "仅含接口路径与字段结构；query/cookie/token/标题/ID 值均未记录。",
     }
     page = await BROWSER.new_page()
-    page.on("response", lambda r: asyncio.ensure_future(probe.on_response(r)))
+    page.on("response", probe.schedule)
     try:
         home = await visit(page, probe, "创作者中心首页",
                            "https://creator.douyin.com/", scrolls=0)
         report["pages"]["creator_home"] = home
         if home.get("stopped"):
-            return await finish(report, BROWSER)
+            return await finish(report, probe)
         if home.get("nav_links"):
             print("   首页导航链接（核对作品管理入口）:")
             for n in home["nav_links"]:
@@ -249,27 +432,33 @@ async def main() -> int:
         manage = await visit(page, probe, "作品管理页（候选地址）",
                              manage_url, scrolls=scrolls)
         report["pages"]["content_manage"] = manage
-        return await finish(report, BROWSER)
+        return await finish(report, probe)
     finally:
         await BROWSER.close()
 
 
-async def finish(report: dict, browser) -> int:
+async def finish(report: dict, probe: Probe) -> int:
+    await probe.drain()
     out_dir = Path(__file__).resolve().parents[1] / "data" / "probe"
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_path = out_dir / f"probe-{stamp}.json"
     out_path.write_text(json.dumps(report, ensure_ascii=False, indent=2),
                         encoding="utf-8")
-    print(f"\n捕获 JSON 接口 {len(report['responses'])} 个，报告已写: {out_path}")
-    for r in report["responses"]:
-        if r.get("stat_fields"):
-            print(f"  {r['method']} {r['host']}{r['path']} [{r['status']}]")
-            for f in r["stat_fields"][:15]:
-                print(f"      {f}")
-    print("\n发回前请自己打开 JSON 看一遍；确认无误后把文件发回即可。")
-    print("注意：data/probe/ 必须在 .gitignore 里，不要把报告提交进仓库。")
-    return 0
+    text_path = out_dir / f"works-{stamp}.txt"
+    text_path.write_text(render_works(probe.works, show_titles=False) + "\n", encoding="utf-8")
+    analysis_path = out_dir / f"analysis-{stamp}.txt"
+    analysis_path.write_text(render_analysis(probe.works, show_titles=False) + "\n", encoding="utf-8")
+    print(f"\n已采集 {len(probe.works)} 条作品")
+    print(render_analysis(probe.works, show_titles=True))
+    print()
+    print(render_works(probe.works, show_titles=True))
+    print(f"\n中文数据表已保存至 {text_path}（不含标题和 ID）")
+    print(f"分析报告已保存至 {analysis_path}")
+    print(f"接口结构报告保存在 {out_path}")
+    if any(page.get("stopped") for page in report["pages"].values()):
+        return 2
+    return 0 if probe.works else 1
 
 
 if __name__ == "__main__":

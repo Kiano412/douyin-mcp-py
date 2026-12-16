@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 .pytest_cache/
 data/
+data/probe/
+data/snapshots/
+data/exports/
 *.log
 .env
 *.egg-info/

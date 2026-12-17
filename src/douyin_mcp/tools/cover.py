@@ -311,19 +311,30 @@ async def _any_text_visible(page, texts: list[str]) -> bool:
 async def _click_first_text(page, texts: list[str]) -> bool:
     for text in texts:
         for make in (
-            lambda: page.get_by_role("button", name=text, exact=False).first,
+            lambda: page.get_by_role("button", name=text, exact=True),
             # e.g. "编辑封面" is clickable text, not a button role
-            lambda: page.get_by_text(text, exact=True).first,
+            lambda: page.get_by_text(text, exact=True),
         ):
             try:
-                el = make()
-                if await el.count() > 0 and await el.is_visible():
+                loc = make()
+                # Try every match: a hidden/background same-text element
+                # (e.g. 确定 behind the crop dialog) must not shadow
+                # the visible one.
+                for i in range(min(await loc.count(), 8)):
+                    el = loc.nth(i)
+                    if not await el.is_visible():
+                        continue
                     try:
                         await el.scroll_into_view_if_needed(timeout=3000)
                     except Exception:
                         pass
-                    await browser_action(el.click)
-                    return True
+                    try:
+                        await browser_action(el.click)
+                        return True
+                    except Exception as exc:
+                        log.warning("click %s candidate %s failed: %s",
+                                    text, i, type(exc).__name__)
+                        continue
             except Exception:
                 continue
     return False

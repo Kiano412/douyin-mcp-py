@@ -38,7 +38,7 @@ mcp = FastMCP(
     "douyin-mcp-py",
     instructions=(
         "Douyin (抖音) automation prototype for the account owner's local "
-        "machine. Publishing is two-step: prepare_* then confirm_* with "
+        "machine. Publishing is two-step: prepare_* then confirm_publish with "
         "the issued token. Never publish without explicit user review."
     ),
     host=CONFIG.http_host,
@@ -72,11 +72,9 @@ mcp.tool()(peer.analyze_peer_data)
 
 # --- publish (two-step) ---
 mcp.tool()(publish.prepare_publish_image_text)
-mcp.tool()(publish.confirm_publish_image_text)
 mcp.tool()(publish.prepare_publish_video)
-mcp.tool()(publish.confirm_publish_video)
 mcp.tool()(publish.prepare_publish_article)
-mcp.tool()(publish.confirm_publish_article)
+mcp.tool()(publish.confirm_publish)
 mcp.tool()(publish.check_publish_status)
 
 

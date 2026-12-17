@@ -27,11 +27,9 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | `get_login_qrcode(surface)` | 截取登录二维码返回图片；找不到时返回整页截图调试 |
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
 | `prepare_publish_image_text(title, images, description, tags, visibility='private', allow_download=None, publish_at=None)` | 使用抖音从上传图片选取的默认封面，返回预览和一次性确认 token |
-| `confirm_publish_image_text(confirm_token)` | 带 token 才真正上传发布图文 |
 | `prepare_publish_video(title, video, description, tags, cover=None, visibility='private', allow_download=None, publish_at=None)` | 同上，视频可另传 `cover` |
-| `confirm_publish_video(confirm_token)` | 带 token 才真正上传发布视频 |
 | `prepare_publish_article(title, body, cover, summary='', visibility='private')` | 预演纯文字文章，正文至少 100 字，需要 JPG 或 PNG 封面 |
-| `confirm_publish_article(confirm_token)` | 带 token 提交文章 |
+| `confirm_publish(confirm_token)` | 审阅预览后用一次性 token 确认发布，服务端根据 token 绑定的类型和设置提交 |
 | `check_publish_status(publish_id, force_clear=False)` | 查询同一次发布的结果；force_clear=True 放弃挂起的提交并解除阻塞（先自行在作品管理核对，防重复发布） |
 | `prepare_delete_cookies()` | 预演退出登录，返回一次性确认 token（不实际退出） |
 | `delete_cookies(confirm_token)` | 带 token 才清除浏览器 profile（退出登录）；与发布共用同一把锁，有挂起提交时拒绝执行 |

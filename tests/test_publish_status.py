@@ -23,7 +23,7 @@ def test_verification_keeps_page_and_blocks_second_submission(monkeypatch):
 
         result = await publish.check_publish_status("pending-id")
         assert result["status"] == "verification_required" and result["browser_open"]
-        blocked = await publish.confirm_publish_image_text("different-token")
+        blocked = await publish.confirm_publish("different-token")
         assert blocked["status"] == "previous_submission"
         submit.assert_not_called()
         page.close.assert_not_awaited()

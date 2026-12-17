@@ -61,16 +61,23 @@ class ConfirmStore:
         return token
 
     def consume(self, token: str, kind: str) -> dict:
+        _, payload = self.consume_one_of(token, (kind,))
+        return payload
+
+    def consume_one_of(self, token: str, kinds: tuple[str, ...]) -> tuple[str, dict]:
+        """Consume a token and return its validated kind and payload."""
         entry = self._pending.pop(token, None)  # single use, even on failure
         if entry is None:
             raise SafetyError("invalid or already-used confirm token")
         if entry["expires_at"] < time.time():
             raise SafetyError("confirm token expired; run prepare again")
-        if entry["kind"] != kind:
-            raise SafetyError(f"confirm token was issued for {entry['kind']}, not {kind}")
-        if entry["digest"] != _payload_digest(entry["kind"], entry["payload"]):
+        kind = entry["kind"]
+        payload = entry["payload"]
+        if kind not in kinds:
+            raise SafetyError(f"confirm token was issued for {kind}, not {', '.join(kinds)}")
+        if entry["digest"] != _payload_digest(kind, payload):
             raise SafetyError("pending payload was tampered with")
-        return entry["payload"]
+        return kind, payload
 
     def pending_count(self) -> int:
         now = time.time()

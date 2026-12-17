@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from douyin_mcp import selectors as sel
-from douyin_mcp.safety import SafetyError
+from douyin_mcp.safety import ConfirmStore, SafetyError
 from douyin_mcp.tools import login, publish
 from douyin_mcp.tools.cover import decide_cover_action, handle_cover_dialog, maybe_open_cover_editor
 from douyin_mcp.tools.publish_status import PublishAttempt
@@ -257,15 +257,53 @@ def test_expired_pending_does_not_consume_confirm_token(monkeypatch, media):
 
     async def check():
         prepared = await publish.prepare_publish_image_text("标题", ["a.png"])
-        first = await publish.confirm_publish_image_text(prepared["confirm_token"])
+        first = await publish.confirm_publish(prepared["confirm_token"])
         assert first["status"] == "previous_submission_expired"
         submit.assert_not_called()
         # Same token still works on the next confirm.
-        second = await publish.confirm_publish_image_text(prepared["confirm_token"])
+        second = await publish.confirm_publish(prepared["confirm_token"])
         assert second["ok"] is True
         submit.assert_awaited_once()
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    ("prepare", "args", "kind"),
+    [
+        (publish.prepare_publish_image_text, (["a.png"],), "image_text"),
+        (publish.prepare_publish_video, ("v.mp4",), "video"),
+        (publish.prepare_publish_article, ("正文" * 50, "a.png"), "article"),
+    ],
+)
+def test_confirm_publish_dispatches_using_the_prepared_token(monkeypatch, media, prepare, args, kind):
+    submit = AsyncMock(return_value={"ok": True, "status": "published"})
+    monkeypatch.setattr(publish, "_do_publish", submit)
+    monkeypatch.setattr(publish, "CONFIRM_STORE", ConfirmStore())
+
+    async def check():
+        prepared = await prepare("标题", *args)
+        token = prepared["confirm_token"]
+        assert "confirm_publish(confirm_token)" in prepared["next_step"]
+        assert await publish.confirm_publish(token) == {"ok": True, "status": "published"}
+        with pytest.raises(SafetyError, match="already-used"):
+            await publish.confirm_publish(token)
+        submit.assert_awaited_once_with(prepared["preview"], kind)
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("kind", ["delete_cookies", "set_visibility"])
+def test_confirm_publish_rejects_tokens_for_other_operations(monkeypatch, kind):
+    submit = AsyncMock()
+    store = ConfirmStore()
+    monkeypatch.setattr(publish, "_do_publish", submit)
+    monkeypatch.setattr(publish, "CONFIRM_STORE", store)
+
+    token = store.prepare(kind, {})
+    with pytest.raises(SafetyError, match=f"issued for {kind}"):
+        asyncio.run(publish.confirm_publish(token))
+    submit.assert_not_awaited()
 
 
 def test_force_clear_pending(monkeypatch):

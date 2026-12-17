@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 VIDEO_EXTS = {".mp4", ".mov", ".webm"}
+PUBLISH_KINDS = ("image_text", "video", "article")
 # Shared with delete_cookies (see safety.OPERATION_LOCK): a logout can
 # never land while a publish flow is running.
 _publish_lock = OPERATION_LOCK
@@ -88,7 +89,7 @@ async def prepare_publish_image_text(
     """Validate an image-text post and return a preview + confirm token.
 
     Does NOT publish anything. Review the preview, then call
-    confirm_publish_image_text with the token within 10 minutes.
+    confirm_publish with the token within 10 minutes.
     Douyin uses the uploaded images for the cover. Omit ``cover`` for image-text.
     ``visibility`` defaults to private. ``allow_download=None`` uses the platform default.
     ``publish_at=None`` publishes immediately; otherwise use Beijing time, YYYY-MM-DD HH:MM.
@@ -116,7 +117,7 @@ async def prepare_publish_image_text(
         "cover_check": None,
         "confirm_token": token,
         "expires_in_seconds": CONFIRM_STORE.ttl,
-        "next_step": "Review, then call confirm_publish_image_text(confirm_token).",
+        "next_step": "Review, then call confirm_publish(confirm_token).",
     }
 
 
@@ -160,7 +161,7 @@ async def prepare_publish_video(
         "cover_check": cover_check,
         "confirm_token": token,
         "expires_in_seconds": CONFIRM_STORE.ttl,
-        "next_step": "Review, then call confirm_publish_video(confirm_token).",
+        "next_step": "Review, then call confirm_publish(confirm_token).",
     }
 
 
@@ -186,7 +187,7 @@ async def prepare_publish_article(
         "cover_check": cover_check,
         "confirm_token": CONFIRM_STORE.prepare("article", payload),
         "expires_in_seconds": CONFIRM_STORE.ttl,
-        "next_step": "Review, then call confirm_publish_article(confirm_token).",
+        "next_step": "Review, then call confirm_publish(confirm_token).",
     }
 
 
@@ -623,7 +624,12 @@ async def check_publish_status(publish_id: str, force_clear: bool = False) -> di
         return await _publish_status(_pending_publish)
 
 
-async def _confirm_publish(confirm_token: str, kind: str) -> dict:
+async def confirm_publish(confirm_token: str) -> dict:
+    """Publish a reviewed image-text post, video, or article using its one-time token.
+
+    The token determines the content type and all publish settings. If a
+    publish_id is returned for an unresolved submission, check its status.
+    """
     async with _publish_lock:
         expired = await _expire_pending_if_needed()
         if expired is not None:
@@ -635,20 +641,5 @@ async def _confirm_publish(confirm_token: str, kind: str) -> dict:
             existing = await _publish_status(_pending_publish)
             return {"ok": False, "status": "previous_submission", "previous": existing,
                     "message": "An earlier submission was checked. Review its result before confirming a new post."}
-        payload = CONFIRM_STORE.consume(confirm_token, kind)
+        kind, payload = CONFIRM_STORE.consume_one_of(confirm_token, PUBLISH_KINDS)
         return await _do_publish(payload, kind)
-
-
-async def confirm_publish_image_text(confirm_token: str) -> dict:
-    """Actually publish the prepared image-text post. Requires the token."""
-    return await _confirm_publish(confirm_token, "image_text")
-
-
-async def confirm_publish_video(confirm_token: str) -> dict:
-    """Actually publish the prepared video post. Requires the token."""
-    return await _confirm_publish(confirm_token, "video")
-
-
-async def confirm_publish_article(confirm_token: str) -> dict:
-    """Submit a reviewed article. Complete any identity prompt in the open browser."""
-    return await _confirm_publish(confirm_token, "article")

@@ -297,8 +297,23 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             if not await _fill_first(page, sel.TITLE_INPUT_SELECTORS, title_text):
                 return finish({"ok": False, "error": "title field not found; nothing was published"})
             desc_text = " ".join([payload["description"], *(f"#{tag}" for tag in payload["tags"])]).strip()
-            if desc_text and not await _fill_first(page, sel.DESC_INPUT_SELECTORS, desc_text):
+            if payload["description"] and not await _fill_first(page, sel.DESC_INPUT_SELECTORS, payload["description"]):
                 return finish({"ok": False, "error": "description field not found; nothing was published"})
+            # Each #tag must be confirmed via its suggestion entry or
+            # only the first becomes a structured topic (2026-12-17).
+            for tag in payload["tags"]:
+                el = page.locator(", ".join(sel.DESC_INPUT_SELECTORS)).first
+                await human_type(el, f" #{tag}")
+                await page.wait_for_timeout(1200)
+                sugg = page.get_by_text(f"# {tag}", exact=True).first
+                if await sugg.count() and await sugg.is_visible():
+                    await sugg.click()
+                    await page.wait_for_timeout(600)
+                await page.keyboard.press("Escape")
+                neutral = page.get_by_text("基础信息", exact=True).first
+                if await neutral.count():
+                    await neutral.click()
+                await page.wait_for_timeout(400)
             cover_path = payload.get("cover")
             if cover_path and not await maybe_open_cover_editor(page, cover_path):
                 # Explicit cover was never fed into the cover editor.

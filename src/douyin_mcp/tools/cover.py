@@ -535,6 +535,8 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
         deadline = time.monotonic() + 10
         clicked = False
         while time.monotonic() < deadline:
+            if await _any_text_visible(page, ["编辑封面"]) and not await _any_text_visible(page, ["设置封面", "裁剪封面"]):
+                return True
             if await _click_first_text(page, ["确定裁剪", "完成裁剪", "确定封面设置", "确定", "完成"]):
                 clicked = True
                 break

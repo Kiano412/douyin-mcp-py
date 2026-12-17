@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from douyin_mcp.tools.cover import (
+    maybe_open_cover_editor,
     CoverResponseCapture,
     decide_cover_action,
     handle_cover_dialog,
@@ -291,3 +292,24 @@ def test_prepare_image_text_private_with_cover(tmp_path, monkeypatch):
                 "标题", ["a.png"], cover="cover.png", visibility="friends"
             )
         )
+
+
+def test_maybe_open_cover_editor_full_flow():
+    """编辑封面 -> 上传封面 -> file -> 确定裁剪 -> 确定封面设置 -> form."""
+    page = FakePage(texts={"编辑封面"}, selectors={"input[type='file'][accept*='image']"})
+
+    def on_click(key):
+        if key == "编辑封面":
+            page.texts = {"上传封面"}
+        elif key == "确定裁剪":
+            page.texts = {"确定封面设置"}
+        elif key == "确定封面设置":
+            page.texts = {"编辑封面"}
+
+    def on_upload():
+        page.texts = {"确定裁剪"}
+
+    page.on_click = on_click
+    page.on_upload = on_upload
+    assert asyncio.run(maybe_open_cover_editor(page, "cover.jpg")) is True
+    assert page.uploaded == ["cover.jpg"]

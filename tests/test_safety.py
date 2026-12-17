@@ -31,7 +31,10 @@ def test_traversal_rejected(media_dir):
 
 def test_symlink_escape_rejected(media_dir):
     link = media_dir / "link.jpg"
-    link.symlink_to(media_dir.parent / "outside.jpg")
+    try:
+        link.symlink_to(media_dir.parent / "outside.jpg")
+    except OSError:
+        pytest.skip("no symlink permission (Windows without developer mode)")
     with pytest.raises(SafetyError):
         resolve_media_file(media_dir, "link.jpg")
 

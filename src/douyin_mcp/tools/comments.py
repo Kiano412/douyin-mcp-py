@@ -43,8 +43,11 @@ def _extract_comments(payload) -> list[dict]:
     return out
 
 
-async def fetch_comments(work_id: str, limit: int = 50) -> dict:
-    """Fetch top-level comments of a work (own or public), read-only.
+async def fetch_own_work_comments(work_id: str, limit: int = 50) -> dict:
+    """Fetch top-level comments of one of OUR OWN works, read-only.
+
+    Scope is own works only: this feeds reply/ops analysis for the
+    account we operate, not scraping other creators' comment sections.
 
     Persists to data/comments/<work_id>.json. Pacing: human scroll,
     stops at limit or when no new comments arrive.

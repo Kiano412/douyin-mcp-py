@@ -62,7 +62,7 @@ mcp.tool()(transcript.transcribe_media)
 mcp.tool()(transcript.list_transcripts)
 
 # --- peer brand data （同类品牌数据） ---
-mcp.tool()(comments.fetch_comments)
+mcp.tool()(comments.fetch_own_work_comments)
 mcp.tool()(manage.prepare_set_visibility)
 mcp.tool()(manage.confirm_set_visibility)
 mcp.tool()(peer.collect_peer_data)

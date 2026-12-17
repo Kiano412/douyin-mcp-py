@@ -488,7 +488,7 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
     # Back on the publish form: 编辑封面 entry visible again.
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if await _any_text_visible(page, ["编辑封面"]):
+        if await _any_text_visible(page, ["编辑封面", "编辑图片"]):
             return True
         await _wait(page, 500)
     log.warning("cover flow failed at step: return to form")

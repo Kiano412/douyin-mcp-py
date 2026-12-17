@@ -402,7 +402,11 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 return finish({"ok": False, "error": f"visibility {visibility_label} could not be verified; nothing was published"})
             _pending_publish = attempt
             try:
-                await browser_action(button.click, timeout=10000)
+                # The micro-app container intercepts pointer events over the
+                # publish button (hit-test 2026-12-17: button partly
+                # offscreen, DIV#micro on top), so a normal click times
+                # out retrying. Visibility/enabled already verified above.
+                await browser_action(lambda: button.click(force=True), timeout=10000)
                 await page.wait_for_timeout(3000)
             except Error:
                 log.info("Publish click or resulting navigation could not be confirmed")

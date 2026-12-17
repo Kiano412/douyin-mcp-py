@@ -23,6 +23,20 @@ REVIEW_TEXT = re.compile(r"审核中|待审核|审核通过|已发布|审核未�
 
 WORK_LIST_PATH = "/janus/douyin/creator/pc/work_list"
 
+_manage_page: Page | None = None
+
+
+async def _shared_manage_page() -> Page:
+    """Reuse one content-management page across status polls.
+
+    Opening/closing a page per poll (up to 60) churned the browser and
+    raised TargetClosedError mid-publish (2026-12-17). Reload instead.
+    """
+    global _manage_page
+    if _manage_page is None or _manage_page.is_closed():
+        _manage_page = await BROWSER.new_page()
+    return _manage_page
+
 
 async def management_status(title: str, description: str = "") -> dict | None:
     """Count title matches in content management and read their status.
@@ -46,7 +60,7 @@ async def management_status(title: str, description: str = "") -> dict | None:
                 pass
 
     try:
-        page = await BROWSER.new_page()
+        page = await _shared_manage_page()
         page.on("response", on_response)
         await browser_action(page.goto, CREATOR_MANAGE, wait_until="domcontentloaded", timeout=10000)
         for _ in range(25):
@@ -87,7 +101,10 @@ async def management_status(title: str, description: str = "") -> dict | None:
         return None
     finally:
         if page is not None and not page.is_closed():
-            await page.close()
+            try:
+                page.remove_listener("response", on_response)
+            except Exception:
+                pass
 
 
 @dataclass
@@ -169,6 +186,6 @@ class PublishAttempt:
                 return {**result, "ok": True, "status": "published", "management_status": label or None}
             return {**result, "status": "listed", "message": "New work found in content management. Its final status is not shown."}
         if published_notice:
-            return {**result, "ok": True, "status": "published", "message": "Douyin displayed a publish success notice."}
+            return {**result, "ok": True, "status": "published", "message": "Douyin displayed 发布成功."}
         return {**result, "status": "unconfirmed", "risk": risk_unknown(),
                 "message": "No publication result was confirmed. Check content management before any new submission."}

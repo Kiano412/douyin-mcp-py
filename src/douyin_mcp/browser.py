@@ -137,7 +137,7 @@ class BrowserManager:
                 kwargs = dict(
                     user_data_dir=str(CONFIG.profile_dir),
                     headless=CONFIG.headless,
-                    viewport={"width": 1280, "height": 900},
+                    no_viewport=True,  # real window size; a fixed viewport is a fingerprint
                     locale="zh-CN",
                     timezone_id="Asia/Shanghai",
                 )

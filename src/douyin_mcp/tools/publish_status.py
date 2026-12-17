@@ -12,6 +12,7 @@ from playwright.async_api import Error, Page
 from ..browser import BROWSER, browser_action
 from ..config import CONFIG
 from ..selectors import CREATOR_MANAGE
+from .risk import risk_none, risk_unknown, risk_verification
 from .work_status import find_work_matches, map_work_status
 
 log = logging.getLogger(__name__)
@@ -118,6 +119,7 @@ class PublishAttempt:
                     if await challenge.count():
                         return {
                             **result, "status": "verification_required",
+                            "risk": risk_verification(),
                             "browser_open": not CONFIG.headless,
                             "message": (
                                 "Complete verification in the open browser, then call check_publish_status."
@@ -155,7 +157,7 @@ class PublishAttempt:
                     return {**result, "status": "under_review", **work_status}
                 if work_status["audit_status"] == "rejected":
                     return {**result, "status": "failed", **work_status}
-                return {**result, "ok": True, "status": "published", **work_status}
+                return {**result, "ok": True, "status": "published", "risk": risk_none(), **work_status}
             label = after["label"]
             if label in {"审核中", "待审核"}:
                 return {**result, "status": "under_review", "management_status": label}
@@ -166,5 +168,5 @@ class PublishAttempt:
             return {**result, "status": "listed", "message": "New work found in content management. Its final status is not shown."}
         if published_notice:
             return {**result, "ok": True, "status": "published", "message": "Douyin displayed 发布成功."}
-        return {**result, "status": "unconfirmed",
+        return {**result, "status": "unconfirmed", "risk": risk_unknown(),
                 "message": "No publication result was confirmed. Check content management before any new submission."}

@@ -450,6 +450,7 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
     must abort rather than publish with the default cover.
     """
     if not await _click_first_text(page, sel.COVER_OPEN_BUTTON_TEXTS):
+        log.warning("cover flow failed at step: open editor")
         return False
     await _wait(page, 1500)
     # Upload tab (may already be active)
@@ -468,6 +469,7 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
         except Exception:
             continue
     if not fed:
+        log.warning("cover flow failed at step: feed file")
         return False
     # Crop step, then final cover-settings confirmation. Each may
     # take a moment to appear; poll briefly for each.
@@ -480,6 +482,7 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
                 break
             await _wait(page, 500)
         if not clicked:
+            log.warning("cover flow failed at step: confirm %s", labels)
             return False
         await _wait(page, 1200)
     # Back on the publish form: 编辑封面 entry visible again.
@@ -488,4 +491,5 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
         if await _any_text_visible(page, ["编辑封面"]):
             return True
         await _wait(page, 500)
+    log.warning("cover flow failed at step: return to form")
     return False

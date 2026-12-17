@@ -21,12 +21,12 @@ from .risk import risk_none, risk_unknown
 LABELS = {"private": "仅自己可见", "public": "公开"}
 
 
-async def prepare_set_visibility(work_id: str, visibility: str) -> dict:
+async def prepare_set_visibility(work_id: str, visibility: str, title: str = "") -> dict:
     if visibility not in LABELS:
         raise SafetyError("visibility must be 'public' or 'private'")
     token = CONFIRM_STORE.prepare(
         "set_visibility",
-        {"work_id": work_id, "visibility": visibility})
+        {"work_id": work_id, "visibility": visibility, "title": title})
     return {"ok": True, "preview": {"work_id": work_id,
             "visibility": visibility}, "confirm_token": token,
             "note": "call confirm_set_visibility with this token"}
@@ -40,18 +40,30 @@ async def confirm_set_visibility(confirm_token: str) -> dict:
             await goto(page, sel.CREATOR_MANAGE)
             await page.wait_for_timeout(3000)
             # Locate the work card by id link, open its action menu.
-            card = page.locator(f"a[href*='{payload['work_id']}']").first
-            if not await card.count():
-                return _fail(page, "work not found on manage page")
-            await card.scroll_into_view_if_needed()
-            menu = page.get_by_text("权限设置", exact=True).first
+            # Manage cards carry no work-id link (verified 2026-12-17);
+            # locate by title text, entry label is 设置权限.
+            title = payload.get("title") or ""
+            if title:
+                card = page.get_by_text(title, exact=False).first
+                if not await card.count():
+                    return _fail(page, "work title not found on manage page")
+                await card.scroll_into_view_if_needed()
+                await _wait(page, 600)
+            menu = None
+            if title:
+                # Scope to the card container holding this title so we
+                # never click another work's 设置权限.
+                for depth in ("xpath=ancestor::div[3]", "xpath=ancestor::div[5]"):
+                    scope = page.get_by_text(title, exact=False).first.locator(depth)
+                    cand = scope.get_by_text("设置权限", exact=True).first
+                    if await cand.count() and await cand.is_visible():
+                        menu = cand
+                        break
+            if menu is None:
+                return _fail(page, "设置权限 not found in title card; "
+                                   "pass exact title from collect_snapshot")
             if not await menu.count() or not await menu.is_visible():
-                # Some layouts hide it behind a 更多/… menu.
-                await _click_first_text(page, ["更多", "···", "..."])
-                await _wait(page, 800)
-                menu = page.get_by_text("权限设置", exact=True).first
-            if not await menu.count() or not await menu.is_visible():
-                return _fail(page, "权限设置 entry not found")
+                return _fail(page, "设置权限 entry not found")
             await human_click(page, menu)
             await _wait(page, 1000)
             label = LABELS[payload["visibility"]]

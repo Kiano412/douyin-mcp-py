@@ -23,6 +23,7 @@ from .cover import (
 )
 from .human import human_click, human_type
 from .publish_status import PublishAttempt
+from .risk import risk_unknown
 
 log = logging.getLogger(__name__)
 
@@ -241,6 +242,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
     cover_result: dict | None = None
 
     def finish(result: dict) -> dict:
+        result.setdefault("risk", risk_unknown())
         result["cover"] = {"dialog": cover_result, "responses": capture.summary()}
         if capture.failures:
             result["cover_warning"] = (

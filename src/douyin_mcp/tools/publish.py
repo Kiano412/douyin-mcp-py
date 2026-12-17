@@ -194,6 +194,16 @@ async def _fill_first(page, selectors: list[str], text: str) -> bool:
             el = page.locator(selector).first
             if await el.count() > 0 and await el.is_visible():
                 await human_type(el, text)
+                # Typing #话题 opens a suggestion popup that can cover
+                # the cover area (verified 2026-12-17); close it and
+                # blur before moving on.
+                try:
+                    await page.keyboard.press("Escape")
+                    await page.wait_for_timeout(400)
+                    await page.mouse.click(10, 10)
+                    await page.wait_for_timeout(400)
+                except Exception:
+                    pass
                 return True
         except Exception:
             continue

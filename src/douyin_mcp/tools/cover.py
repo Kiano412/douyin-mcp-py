@@ -318,6 +318,10 @@ async def _click_first_text(page, texts: list[str]) -> bool:
             try:
                 el = make()
                 if await el.count() > 0 and await el.is_visible():
+                    try:
+                        await el.scroll_into_view_if_needed(timeout=3000)
+                    except Exception:
+                        pass
                     await browser_action(el.click)
                     return True
             except Exception:
@@ -450,8 +454,26 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
     must abort rather than publish with the default cover.
     """
     if not await _click_first_text(page, sel.COVER_OPEN_BUTTON_TEXTS):
-        log.warning("cover flow failed at step: open editor")
-        return False
+        # Entry may sit below the fold or appear on image hover.
+        try:
+            await page.mouse.wheel(0, 600)
+            await _wait(page, 800)
+        except Exception:
+            pass
+        if not await _click_first_text(page, sel.COVER_OPEN_BUTTON_TEXTS):
+            try:
+                loc = page.get_by_text("编辑封面", exact=True)
+                log.warning("cover open diagnostics: count=%s url=%s",
+                            await loc.count(), page.url)
+                for i in range(min(await loc.count(), 5)):
+                    el = loc.nth(i)
+                    log.warning("  candidate %s visible=%s box=%s", i,
+                                await el.is_visible(),
+                                await el.bounding_box())
+            except Exception as exc:
+                log.warning("cover open diagnostics failed: %s", exc)
+            log.warning("cover flow failed at step: open editor")
+            return False
     await _wait(page, 1500)
     # Upload tab (may already be active)
     await _click_first_text(page, ["上传封面"])

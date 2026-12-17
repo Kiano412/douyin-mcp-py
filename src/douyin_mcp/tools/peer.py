@@ -24,6 +24,7 @@ from urllib.parse import quote
 from playwright.async_api import Error
 
 from .. import selectors as sel
+from .human import human_scroll
 from ..browser import BROWSER, browser_action, goto
 from ..config import CONFIG
 
@@ -115,7 +116,7 @@ async def collect_peer_data(keyword: str, limit: int = 20,
             if len(works) >= limit:
                 break
             try:
-                await browser_action(page.mouse.wheel, 0, random.randint(600, 1200))
+                await human_scroll(page)
             except Error:
                 break
         result = list(works.values())[:limit]

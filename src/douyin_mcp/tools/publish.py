@@ -21,6 +21,7 @@ from .cover import (
     maybe_open_cover_editor,
     validate_cover_image,
 )
+from .human import human_click, human_type
 from .publish_status import PublishAttempt
 
 log = logging.getLogger(__name__)
@@ -191,8 +192,7 @@ async def _fill_first(page, selectors: list[str], text: str) -> bool:
         try:
             el = page.locator(selector).first
             if await el.count() > 0 and await el.is_visible():
-                await browser_action(el.click)
-                await browser_action(el.fill, text)
+                await human_type(el, text)
                 return True
         except Exception:
             continue
@@ -208,9 +208,9 @@ async def _fill_article(page, payload: dict) -> dict:
     """Fill the article and require its cover editor to finish before submission."""
     await browser_action(page.get_by_text("发布文章", exact=True).click)
     await browser_action(page.get_by_role("button", name="我要发文", exact=True).click)
-    await browser_action(page.get_by_placeholder("请输入文章标题", exact=False).fill, payload["title"])
+    await human_type(page.get_by_placeholder("请输入文章标题", exact=False), payload["title"])
     if payload["summary"]:
-        await browser_action(page.get_by_placeholder("添加内容摘要", exact=False).fill, payload["summary"])
+        await human_type(page.get_by_placeholder("添加内容摘要", exact=False), payload["summary"])
     editor = page.get_by_role("textbox").and_(page.locator("[contenteditable='true']"))
     await browser_action(editor.fill, payload["body"])
 
@@ -313,7 +313,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             if not await option.is_visible():
                 return finish({"ok": False, "error": f"visibility option {visibility_label} not found; nothing was published"})
             if await option.get_attribute("data-checked") != "true":
-                await browser_action(option.click)
+                await human_click(page, option)
 
         # Select exactly one visible submit button. A click error is ambiguous,
         # so inspect the result instead of trying a second button.

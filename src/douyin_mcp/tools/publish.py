@@ -21,7 +21,7 @@ from .cover import (
     maybe_open_cover_editor,
     validate_cover_image,
 )
-from .human import human_type
+from .human import human_click, human_type
 from .publish_status import PublishAttempt
 from .risk import risk_unknown
 
@@ -376,7 +376,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             if not await option.is_visible():
                 return finish({"ok": False, "error": f"visibility option {visibility_label} not found; nothing was published"})
             if await option.get_attribute("data-checked") != "true":
-                await browser_action(option.click, timeout=8000)
+                await human_click(page, option)
 
         # Select exactly one visible submit button. A click error is ambiguous,
         # so inspect the result instead of trying a second button.

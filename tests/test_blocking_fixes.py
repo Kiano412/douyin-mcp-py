@@ -90,13 +90,20 @@ class _FakeLocator:
     def first(self):
         return self
 
+    def nth(self, index):
+        assert index == 0
+        return self
+
+    async def scroll_into_view_if_needed(self, *, timeout):
+        pass
+
     async def count(self):
         return 1 if self.page._present(self.kind, self.key) else 0
 
     async def is_visible(self):
         return self.page._present(self.kind, self.key)
 
-    async def click(self):
+    async def click(self, *, timeout=None):
         self.page.clicked.append(self.key)
 
     async def set_input_files(self, path):
@@ -111,7 +118,8 @@ class _FakePage:
         self.keyboard = SimpleNamespace(press=self._press)
 
     async def _press(self, key):
-        self.texts.clear()
+        if key == "Escape":
+            self.texts.discard("话题联想")
 
     def _present(self, kind, key):
         if kind in ("text", "role"):
@@ -159,10 +167,7 @@ def test_maybe_open_cover_editor_no_dialog_feeds_nothing():
 
 
 def test_maybe_open_cover_editor_requires_crop_confirmation():
-    page = _FakePage(
-        texts={"编辑封面", "封面上传失败"},
-        selectors={"[role='dialog'] input[type='file']"},
-    )
+    page = _FakePage(texts={"编辑封面"}, selectors={"[role='dialog'] input[type='file']"})
     fed = asyncio.run(maybe_open_cover_editor(page, "/tmp/cover.jpg"))
     # An uploaded file alone does not complete the cover flow.
     assert fed is False

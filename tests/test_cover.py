@@ -158,7 +158,7 @@ class FakeLocator:
     async def bounding_box(self):
         return {"x": 0, "y": 0, "width": 10, "height": 10}
 
-    async def click(self):
+    async def click(self, *, timeout=None):
         self.page.clicked.append(self.key)
         self.page.on_click(self.key)
 
@@ -313,11 +313,12 @@ def test_prepare_image_text_private_with_cover(tmp_path, monkeypatch):
 
 def test_maybe_open_cover_editor_full_flow():
     """编辑封面 -> 上传封面 -> file -> 确定裁剪 -> 确定封面设置 -> form."""
-    page = FakePage(texts={"编辑封面"}, selectors={"input[type='file'][accept*='image']"})
+    page = FakePage(texts={"编辑封面"})
 
     def on_click(key):
         if key == "编辑封面":
             page.texts = {"上传封面"}
+            page.selectors.add("div[class*='cover-upload'] input[type='file']")
         elif key == "确定裁剪":
             page.texts = {"确定封面设置"}
         elif key == "确定封面设置":

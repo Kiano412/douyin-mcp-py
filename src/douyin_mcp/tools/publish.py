@@ -21,7 +21,7 @@ from .cover import (
     maybe_open_cover_editor,
     validate_cover_image,
 )
-from .human import human_click, human_type
+from .human import human_type
 from .publish_status import PublishAttempt
 from .risk import risk_unknown
 
@@ -307,17 +307,21 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 await page.wait_for_timeout(1200)
                 sugg = page.get_by_text(f"# {tag}", exact=True).first
                 if await sugg.count() and await sugg.is_visible():
+                    selection = await sugg.inner_text()
                     await sugg.click()
+                    log.info("tag %s: selected exact suggestion: %s", tag, selection)
                     await page.wait_for_timeout(600)
                 else:
                     # No exact topic: take the first suggestion, the
                     # closest semantic match the platform offers.
                     first = page.locator(r"text=/^#\s/").first
                     if await first.count() and await first.is_visible():
-                        log.info("tag %s: no exact suggestion, using first: %s",
-                                 tag, await first.inner_text())
+                        selection = await first.inner_text()
                         await first.click()
+                        log.info("tag %s: no exact suggestion, selected first: %s", tag, selection)
                         await page.wait_for_timeout(600)
+                    else:
+                        log.warning("tag %s: no visible suggestion selected", tag)
                 await page.keyboard.press("Escape")
                 neutral = page.get_by_text("基础信息", exact=True).first
                 if await neutral.count():
@@ -356,7 +360,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             if not await option.is_visible():
                 return finish({"ok": False, "error": f"visibility option {visibility_label} not found; nothing was published"})
             if await option.get_attribute("data-checked") != "true":
-                await human_click(page, option)
+                await browser_action(option.click, timeout=8000)
 
         # Select exactly one visible submit button. A click error is ambiguous,
         # so inspect the result instead of trying a second button.

@@ -329,7 +329,7 @@ async def _click_first_text(page, texts: list[str]) -> bool:
                     except Exception:
                         pass
                     try:
-                        await browser_action(el.click)
+                        await browser_action(el.click, timeout=3500)
                         return True
                     except Exception as exc:
                         log.warning("click %s candidate %s failed: %s",
@@ -498,10 +498,9 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
     # Upload tab (may already be active)
     await _click_first_text(page, ["上传封面"])
     await _wait(page, 800)
-    # Feed the file: dialog-scoped inputs first, then any image input
-    # on the editor page (we are no longer on the publish form).
+    # A failed or incomplete editor transition must not replace the post's media.
     fed = False
-    for selector in [*sel.COVER_FILE_INPUT_SELECTORS, "input[type='file'][accept*='image']"]:
+    for selector in sel.COVER_FILE_INPUT_SELECTORS:
         try:
             el = page.locator(selector).first
             if await el.count() > 0:
@@ -529,26 +528,33 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
     # Confirm steps vary (确定裁剪 / 确定封面设置 / plain 确定 on the
     # 设置封面 page, verified by screenshot 2026-12-17): click the
     # first matching confirm, repeat until back on the publish form.
-    for _ in range(3):
-        if await _any_text_visible(page, ["编辑封面"]) and not await _any_text_visible(page, ["设置封面"]):
+    async def returned_to_form():
+        return await _any_text_visible(page, ["编辑封面"]) and not await _any_text_visible(
+            page, ["设置封面", "裁剪封面", *sel.COVER_FAILURE_TEXTS]
+        )
+
+    for confirmation in range(3):
+        if confirmation and await returned_to_form():
             return True
         deadline = time.monotonic() + 10
         clicked = False
         while time.monotonic() < deadline:
-            if await _any_text_visible(page, ["编辑封面"]) and not await _any_text_visible(page, ["设置封面", "裁剪封面"]):
+            if confirmation and await returned_to_form():
                 return True
             if await _click_first_text(page, ["确定裁剪", "完成裁剪", "确定封面设置", "确定", "完成"]):
                 clicked = True
                 break
             await _wait(page, 500)
         if not clicked:
+            if confirmation and await returned_to_form():
+                return True
             log.warning("cover flow failed at step: confirm")
             return False
         await _wait(page, 1500)
     # Back on the publish form: 编辑封面 entry visible again.
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if await _any_text_visible(page, ["编辑封面", "编辑图片"]):
+        if await returned_to_form():
             return True
         await _wait(page, 500)
     log.warning("cover flow failed at step: return to form")

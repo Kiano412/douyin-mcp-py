@@ -77,7 +77,6 @@ COVER_RETRY_BUTTON_TEXTS = ["重新上传", "重试", "重新选择"]
 # with the cover file, so it must never be used as a cover fallback.
 COVER_FILE_INPUT_SELECTORS = [
     "div[class*='cover-upload'] input[type='file']",
-    "div[class*='upload-btn'] input[type='file']",
     "[role='dialog'] input[type='file']",
     "[class*='modalOverlay'] input[type='file']",
     "div[class*='cover-editor'] input[type='file']",

@@ -200,13 +200,16 @@ async def _fill_first(page, selectors: list[str], text: str) -> bool:
                 try:
                     await page.keyboard.press("Escape")
                     await page.wait_for_timeout(400)
-                    await page.mouse.click(10, 10)
+                    await page.keyboard.press("Tab")
                     await page.wait_for_timeout(400)
                 except Exception:
                     pass
                 return True
-        except Exception:
+        except Exception as exc:
+            log.warning("fill selector %s failed: %s: %s",
+                        selector, type(exc).__name__, exc)
             continue
+    log.warning("no fill selector matched among %s", selectors)
     return False
 
 

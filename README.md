@@ -24,7 +24,7 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | 工具 | 说明 |
 |---|---|
 | `check_login_status(surface)` | surface=creator/web，判断是否已登录，尽量返回昵称 |
-| `get_login_qrcode(surface)` | 截取登录二维码返回图片；找不到时返回整页截图调试 |
+| `get_login_qrcode(surface)` | 打开并保留扫码页，返回二维码供用户扫码；手机确认后调用 `check_login_status` |
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
 | `prepare_publish_image_text(title, images, description, tags, visibility='private', allow_download=None, publish_at=None)` | 使用抖音从上传图片选取的默认封面，返回预览和一次性确认 token |
 | `prepare_publish_video(title, video, description, tags, cover=None, visibility='private', allow_download=None, publish_at=None)` | 同上，视频可另传 `cover` |

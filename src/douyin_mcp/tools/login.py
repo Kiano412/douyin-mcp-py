@@ -6,6 +6,7 @@ import logging
 import time
 
 from mcp.server.fastmcp import Image
+from playwright.async_api import Page
 
 from .. import selectors as sel
 from ..browser import BROWSER, bring_page_to_front, goto
@@ -13,6 +14,7 @@ from ..config import CONFIG
 from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError
 
 log = logging.getLogger(__name__)
+_login_pages: dict[str, Page] = {}
 
 
 def _surface_url(surface: str) -> str:
@@ -69,33 +71,77 @@ async def _detect_login(page) -> dict:
 
 
 async def check_login_status(surface: str = "creator") -> dict:
-    """Open the creator center (or web) and report login state."""
+    """Verify login, including after a user scans the QR code in the open browser."""
     url = _surface_url(surface)
-    page = await BROWSER.new_page()
-    try:
+    async with OPERATION_LOCK:
+        scan_page = _login_pages.get(surface)
+        if scan_page is not None and not scan_page.is_closed():
+            info = await _detect_login(scan_page)
+            if info["logged_in"]:
+                _login_pages.pop(surface)
+                await scan_page.close()
+            else:
+                info["login_page_open"] = True
+            return {"surface": surface, **info}
+        _login_pages.pop(surface, None)
+        page = await BROWSER.new_page()
         try:
-            await goto(page, url)
-        except Exception as exc:  # network / risk-control interstitial etc.
-            return {
-                "surface": surface,
-                "logged_in": False,
-                "error": f"navigation failed: {type(exc).__name__}: {exc}",
-                "hint": "Run locally with a real network; cloud IPs are often blocked.",
-            }
-        await page.wait_for_timeout(2000)
-        info = await _detect_login(page)
-        return {"surface": surface, **info}
-    finally:
-        await page.close()
+            try:
+                await goto(page, url)
+            except Exception as exc:  # network / risk-control interstitial etc.
+                return {
+                    "surface": surface,
+                    "logged_in": False,
+                    "error": f"navigation failed: {type(exc).__name__}: {exc}",
+                    "hint": "Run locally with a real network; cloud IPs are often blocked.",
+                }
+            await page.wait_for_timeout(2000)
+            info = await _detect_login(page)
+            return {"surface": surface, **info}
+        finally:
+            await page.close()
 
 
 async def get_login_qrcode(surface: str = "creator") -> list:
-    """Open the login page and return the QR code image (base64 PNG).
+    """Open a login page and keep it available for the user to scan the QR code.
 
-    Scan it with the Douyin app of the account you own. QR codes expire
-    quickly (typically a few minutes); call again for a fresh one.
+    Ask the user to scan with their Douyin app and confirm on their phone.
+    Then call check_login_status with the same surface. Call again for a
+    fresh page if the QR code expires.
     """
     url = _surface_url(surface)
+    async with OPERATION_LOCK:
+        previous = _login_pages.pop(surface, None)
+        if previous is not None and not previous.is_closed():
+            await previous.close()
+        return await _open_login_page(surface, url)
+
+
+async def _capture_qrcode(page: Page) -> bytes | None:
+    for selector in sel.QRCODE_SELECTORS:
+        try:
+            image = page.locator(selector).first
+            if await image.count() > 0 and await image.is_visible():
+                return await image.screenshot()
+        except Exception:
+            continue
+
+    # Creator Center also renders the QR as an inline image with generated
+    # classes. Only use a unique, visible square in the scan-login view.
+    prompt = page.get_by_text("扫码登录").and_(page.locator(":visible"))
+    if await prompt.count():
+        images = page.locator("img[src^='data:image/']:visible")
+        matches = await images.evaluate_all("""images => images.flatMap((image, index) => {
+            const {width, height} = image.getBoundingClientRect();
+            return width >= 110 && width <= 260 && Math.abs(width - height) < 10
+                ? [index] : [];
+        })""")
+        if len(matches) == 1:
+            return await images.nth(matches[0]).screenshot()
+    return None
+
+
+async def _open_login_page(surface: str, url: str) -> list:
     page = await BROWSER.new_page(foreground=True)
     try:
         await goto(page, url)
@@ -105,30 +151,27 @@ async def get_login_qrcode(surface: str = "creator") -> list:
         info = await _detect_login(page)
         if info["logged_in"]:
             return [f"Already logged in on {surface} (nickname: {info['nickname']})."]
-        for selector in sel.QRCODE_SELECTORS:
-            try:
-                el = page.locator(selector).first
-                if await el.count() > 0 and await el.is_visible():
-                    png = await el.screenshot()
-                    return [
-                        "Scan this QR code with the Douyin app (expires in a few "
-                        "minutes). Then call check_login_status to verify.",
-                        Image(data=png, format="png"),
-                    ]
-            except Exception:
-                continue
+        if png := await _capture_qrcode(page):
+            _login_pages[surface] = page
+            return [
+                "Scan the QR code in the browser or below using the Douyin app. "
+                "After confirming on your phone, call check_login_status.",
+                Image(data=png, format="png"),
+            ]
         # Fallback: full-page screenshot for debugging.
         CONFIG.ensure_dirs()
         shot = CONFIG.screenshot_dir / f"login-{surface}-{int(time.time())}.png"
         png = await page.screenshot(path=str(shot))
+        _login_pages[surface] = page
         return [
-            "QR code element not found (page layout may have changed, or a "
-            f"verification challenge is shown). URL: {page.url} "
-            f"Title: {info.get('title')}. Full-page screenshot saved to {shot}.",
+            "The login page is open. Use the browser to locate the QR code or "
+            "complete any verification shown, then call check_login_status. "
+            f"Full-page screenshot saved to {shot}.",
             Image(data=png, format="png"),
         ]
     finally:
-        await page.close()
+        if _login_pages.get(surface) is not page:
+            await page.close()
 
 
 async def prepare_delete_cookies() -> dict:
@@ -188,6 +231,7 @@ async def delete_cookies(confirm_token: str = "") -> dict:
         except SafetyError as exc:
             return {"ok": False, "status": "invalid_token", "message": str(exc)}
         await BROWSER.wipe_profile()
+        _login_pages.clear()
     result = {"ok": True, "message": "Browser profile wiped; next use needs a fresh QR login."}
     if expired is not None:
         result["expired_pending"] = expired

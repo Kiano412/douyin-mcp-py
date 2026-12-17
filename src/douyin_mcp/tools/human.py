@@ -10,12 +10,44 @@ import asyncio
 import math
 import random
 
+from ..safety import SafetyError
+
+
+async def _place_caret_at_end(locator) -> None:
+    await locator.press("Control+End")
+    at_end = await locator.evaluate(r"""editor => {
+        const selection = editor.ownerDocument.getSelection();
+        const range = editor.ownerDocument.createRange();
+        const atEnd = () => {
+            if (!selection.isCollapsed || !editor.contains(selection.focusNode)) return false;
+            range.selectNodeContents(editor);
+            range.setStart(selection.focusNode, selection.focusOffset);
+            return !range.toString().replace(/[\s\u200b\ufeff]/g, '');
+        };
+        if (atEnd()) return true;
+
+        // The rich-text editor keeps a zero-width editable leaf after the last item.
+        const endMarkers = editor.querySelectorAll('[data-enter="true"]');
+        const endMarker = endMarkers[endMarkers.length - 1];
+        if (endMarker) {
+            selection.collapse(endMarker, 0);
+        } else {
+            range.selectNodeContents(editor);
+            range.collapse(false);
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+        return atEnd();
+    }""")
+    if not at_end:
+        raise SafetyError("Could not place the editor caret at the end of the description")
+
 
 async def human_type(locator, text: str, *, append: bool = False) -> None:
     """Type character by character, 40-120ms apart, longer at punctuation."""
     await locator.click()
     if append:
-        await locator.press("Control+End")
+        await _place_caret_at_end(locator)
     for ch in text:
         await locator.press_sequentially(ch, delay=0)
         pause = random.uniform(0.04, 0.12)

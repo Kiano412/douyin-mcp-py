@@ -222,7 +222,7 @@ def _screenshot(page, name: str):
     return CONFIG.screenshot_dir / f"{name}-{int(time.time())}.png"
 
 
-async def _insert_topic(page, editor, tag: str) -> None:
+async def _insert_topic(page, editor, tag: str) -> str:
     mentions = editor.locator('[data-mention="#"]')
     previous_count = await mentions.count()
     await human_type(editor, f" #{tag}", append=True)
@@ -247,6 +247,18 @@ async def _insert_topic(page, editor, tag: str) -> None:
     if inserted_name != selected_name:
         raise SafetyError(f"Topic {tag} did not match the selected suggestion {selected}")
     log.info("tag %s: selected %s: %s", tag, match_type, selected)
+    return selected
+
+
+async def _check_topic_layout(editor, description: str, selected_topics: list[str]) -> None:
+    def normalized(text: str) -> str:
+        return " ".join(re.sub(r"[\u200b\ufeff]", "", text).split())
+
+    expected = normalized(" ".join([description, *selected_topics]))
+    actual = normalized(await editor.inner_text())
+    mentions = await editor.locator('[data-mention="#"]').all_inner_texts()
+    if actual != expected or [normalized(tag) for tag in mentions] != [normalized(tag) for tag in selected_topics]:
+        raise SafetyError("Description and structured topics are not in the expected order")
 
 
 async def _fill_article(page, payload: dict) -> dict:
@@ -306,6 +318,8 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             })
         title_text = payload["title"]
         desc_text = ""
+        selected_topics: list[str] = []
+        editor = None
         if kind == "article":
             cover_result = await _fill_article(page, payload)
         else:
@@ -331,7 +345,8 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             for tag in payload["tags"]:
                 editor = page.locator(", ".join(sel.DESC_INPUT_SELECTORS)).and_(page.locator(":visible")).first
                 try:
-                    await _insert_topic(page, editor, tag)
+                    selected_topics.append(await _insert_topic(page, editor, tag))
+                    await _check_topic_layout(editor, payload["description"], selected_topics)
                 except (Error, SafetyError) as exc:
                     log.warning("Topic %s could not be confirmed: %s", tag, exc)
                     shot = _screenshot(page, "topic-not-applied")
@@ -389,6 +404,14 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             # steal OS focus. Only verification surfaces the window.
             if option is not None and await option.get_attribute("data-checked") != "true":
                 return finish({"ok": False, "error": f"visibility {visibility_label} could not be verified; nothing was published"})
+            if editor is not None:
+                try:
+                    await _check_topic_layout(editor, payload["description"], selected_topics)
+                except (Error, SafetyError) as exc:
+                    log.warning("Topic layout could not be confirmed before publish: %s", exc)
+                    shot = _screenshot(page, "topic-layout-invalid")
+                    await page.screenshot(path=str(shot))
+                    return finish({"ok": False, "error": "Topics are not grouped after the description", "screenshot": str(shot)})
             _pending_publish = attempt
             try:
                 await browser_action(button.click, timeout=10000)

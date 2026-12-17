@@ -11,9 +11,11 @@ import math
 import random
 
 
-async def human_type(locator, text: str) -> None:
+async def human_type(locator, text: str, *, append: bool = False) -> None:
     """Type character by character, 40-120ms apart, longer at punctuation."""
     await locator.click()
+    if append:
+        await locator.press("Control+End")
     for ch in text:
         await locator.press_sequentially(ch, delay=0)
         pause = random.uniform(0.04, 0.12)

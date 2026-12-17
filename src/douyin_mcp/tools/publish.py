@@ -222,6 +222,33 @@ def _screenshot(page, name: str):
     return CONFIG.screenshot_dir / f"{name}-{int(time.time())}.png"
 
 
+async def _insert_topic(page, editor, tag: str) -> None:
+    mentions = editor.locator('[data-mention="#"]')
+    previous_count = await mentions.count()
+    await human_type(editor, f" #{tag}", append=True)
+    suggestions = page.locator("[class*='mention-suggest-item-container']")
+    visible = page.locator(":visible")
+    exact = suggestions.get_by_text(re.compile(rf"^#\s*{re.escape(tag)}$", re.I)).and_(visible).first
+    try:
+        await exact.wait_for(state="visible", timeout=3000)
+        choice, match_type = exact, "exact"
+    except Error:
+        choice = suggestions.get_by_text(re.compile(r"^#\s*[^#\n]+$")).and_(visible).first
+        match_type = "first suggestion"
+        if not await choice.count():
+            raise SafetyError(f"No visible topic suggestion for {tag}") from None
+
+    selected = (await choice.inner_text()).strip()
+    await browser_action(choice.click, timeout=5000)
+    created = mentions.nth(previous_count)
+    await created.wait_for(state="visible", timeout=3000)
+    inserted_name = re.sub(r"[\s\u200b]+", "", await created.inner_text()).casefold()
+    selected_name = re.sub(r"\s+", "", selected).casefold()
+    if inserted_name != selected_name:
+        raise SafetyError(f"Topic {tag} did not match the selected suggestion {selected}")
+    log.info("tag %s: selected %s: %s", tag, match_type, selected)
+
+
 async def _fill_article(page, payload: dict) -> dict:
     """Fill the article and require its cover editor to finish before submission."""
     await browser_action(page.get_by_text("发布文章", exact=True).click)
@@ -302,26 +329,15 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             # Each #tag must be confirmed via its suggestion entry or
             # only the first becomes a structured topic (2026-12-17).
             for tag in payload["tags"]:
-                el = page.locator(", ".join(sel.DESC_INPUT_SELECTORS)).first
-                await human_type(el, f" #{tag}")
-                await page.wait_for_timeout(1200)
-                sugg = page.get_by_text(f"# {tag}", exact=True).first
-                if await sugg.count() and await sugg.is_visible():
-                    selection = await sugg.inner_text()
-                    await sugg.click()
-                    log.info("tag %s: selected exact suggestion: %s", tag, selection)
-                    await page.wait_for_timeout(600)
-                else:
-                    # No exact topic: take the first suggestion, the
-                    # closest semantic match the platform offers.
-                    first = page.locator(r"text=/^#\s/").first
-                    if await first.count() and await first.is_visible():
-                        selection = await first.inner_text()
-                        await first.click()
-                        log.info("tag %s: no exact suggestion, selected first: %s", tag, selection)
-                        await page.wait_for_timeout(600)
-                    else:
-                        log.warning("tag %s: no visible suggestion selected", tag)
+                editor = page.locator(", ".join(sel.DESC_INPUT_SELECTORS)).and_(page.locator(":visible")).first
+                try:
+                    await _insert_topic(page, editor, tag)
+                except (Error, SafetyError) as exc:
+                    log.warning("Topic %s could not be confirmed: %s", tag, exc)
+                    shot = _screenshot(page, "topic-not-applied")
+                    await page.screenshot(path=str(shot))
+                    return finish({"ok": False, "error": f"Topic {tag} could not be confirmed",
+                                   "screenshot": str(shot)})
                 await page.keyboard.press("Escape")
                 neutral = page.get_by_text("基础信息", exact=True).first
                 if await neutral.count():

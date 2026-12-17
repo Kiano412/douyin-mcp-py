@@ -143,6 +143,9 @@ class FakeLocator:
     def first(self):
         return self
 
+    def nth(self, i):
+        return self if i == 0 else FakeLocator(self.page, "none", "")
+
     async def count(self):
         return 1 if self.page._present(self.kind, self.key) else 0
 

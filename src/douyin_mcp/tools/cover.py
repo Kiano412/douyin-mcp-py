@@ -469,6 +469,19 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
         except Exception:
             continue
     if not fed:
+        # Dump what the editor page actually shows so the next fix
+        # is based on evidence, not guessing.
+        try:
+            inputs = await page.locator("input[type='file']").count()
+            texts = await page.evaluate(
+                "() => [...document.querySelectorAll('button,a,span,div')]"
+                ".filter(e => e.children.length === 0 && e.offsetParent)"
+                ".map(e => e.textContent.trim()).filter(t => t && t.length < 20)"
+                ".slice(0, 60)")
+            log.warning("cover feed-file diagnostics: file_inputs=%s "
+                        "url=%s visible_texts=%s", inputs, page.url, texts)
+        except Exception as exc:
+            log.warning("cover diagnostics failed: %s", exc)
         log.warning("cover flow failed at step: feed file")
         return False
     # Crop step, then final cover-settings confirmation. Each may

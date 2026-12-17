@@ -284,29 +284,28 @@ def test_dialog_uploading_timeout_bounded():
 # --- merged visibility + cover prepare --------------------------------------
 
 
-def test_prepare_image_text_private_with_cover(tmp_path, monkeypatch):
+def test_image_text_uses_default_cover_and_video_accepts_explicit_cover(tmp_path, monkeypatch):
     from douyin_mcp.config import CONFIG
     from douyin_mcp.safety import SafetyError
     from douyin_mcp.tools import publish
 
     (tmp_path / "a.png").write_bytes(_png(1080, 1440))
     (tmp_path / "cover.png").write_bytes(_png(1080, 1440))
+    (tmp_path / "test.mp4").touch()
     monkeypatch.setattr(CONFIG, "media_dir", tmp_path)
 
-    result = asyncio.run(
-        publish.prepare_publish_image_text(
-            "标题", ["a.png"], cover="cover.png", visibility="private"
-        )
-    )
+    image = asyncio.run(publish.prepare_publish_image_text("标题", ["a.png"]))
+    assert image["preview"]["cover"] is None
+    result = asyncio.run(publish.prepare_publish_video("标题", "test.mp4", cover="cover.png"))
     assert result["preview"]["visibility"] == "private"
     assert result["preview"]["cover"].endswith("cover.png")
     assert result["cover_check"]["ok"] is True
     assert result["confirm_token"]
 
-    with pytest.raises(SafetyError):
+    with pytest.raises(SafetyError, match="图文使用平台默认封面"):
         asyncio.run(
             publish.prepare_publish_image_text(
-                "标题", ["a.png"], cover="cover.png", visibility="friends"
+                "标题", ["a.png"], cover="cover.png"
             )
         )
 

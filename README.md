@@ -26,9 +26,9 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | `check_login_status(surface)` | surface=creator/web，判断是否已登录，尽量返回昵称 |
 | `get_login_qrcode(surface)` | 截取登录二维码返回图片；找不到时返回整页截图调试 |
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
-| `prepare_publish_image_text(title, images, description, tags, cover=None, visibility='private')` | 校验媒体文件，返回预览 + 一次性确认 token；cover 为可选封面图（jpg/png），应用失败则中止发布不静默降级；默认仅自己可见，公开需显式 visibility='public' |
+| `prepare_publish_image_text(title, images, description, tags, visibility='private', allow_download=None, publish_at=None)` | 使用抖音从上传图片选取的默认封面，返回预览和一次性确认 token |
 | `confirm_publish_image_text(confirm_token)` | 带 token 才真正上传发布图文 |
-| `prepare_publish_video(title, video, description, tags, cover=None, visibility='private')` | 同上，视频版 |
+| `prepare_publish_video(title, video, description, tags, cover=None, visibility='private', allow_download=None, publish_at=None)` | 同上，视频可另传 `cover` |
 | `confirm_publish_video(confirm_token)` | 带 token 才真正上传发布视频 |
 | `prepare_publish_article(title, body, cover, summary='', visibility='private')` | 预演纯文字文章，正文至少 100 字，需要 JPG 或 PNG 封面 |
 | `confirm_publish_article(confirm_token)` | 带 token 提交文章 |
@@ -38,6 +38,14 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 
 媒体文件必须放在 `data/media/` 内（防路径穿越），prepare 时传相对路径
 如 `cover.jpg`。
+
+图文和视频的发布设置可分别传入：
+
+- `visibility`：`private`（默认，仅自己可见）、`friends`（好友可见）、`public`（公开）。
+- `allow_download`：`true` 表示允许保存作品，`false` 表示不允许，省略则使用抖音默认值。
+- `publish_at`：省略则立即发布。定时值用北京时间 `YYYY-MM-DD HH:MM`，例如 `2026-12-17 15:20`，须在当前时间 2 小时后至 14 天内。确认发布前会核对所选模式和时间。
+
+旧客户端调用图文预演时请去掉 `cover` 参数。图文直接使用平台默认封面。
 
 浏览器导航、点击、输入和上传前会等待随机的 0.8–1.5 秒。
 
@@ -155,8 +163,6 @@ export DOUYIN_MCP_TOKEN="$(openssl rand -hex 24)"   # 只放环境变量，别�
 
 - 选择器是基于公开页面结构的最佳猜测，抖音改版即失效；工具会降级
   返回截图/原始文本便于调试，修 `src/douyin_mcp/selectors.py` 即可。
-- 不能设置定时发布/话题选择器（话题以 #文本 拼进描述）；可见范围默认仅自己可见、公开需显式指定，发布前校验选中状态；
-  封面可传 `cover` 参数并有失败降级（见上），但封面编辑器选择器
-  仍是最佳猜测，抖音改版时先看返回的截图与 `cover.responses`。
+- 视频和文章的封面控件随抖音页面变化。封面操作失败时可检查返回的截图与 `cover.responses`。
 - 云端不可用（风控），定位本地单账号使用；多账号需多实例隔离 profile。
 - 搜索解析字段有限（标题/原始行/链接），点赞数等未结构化。

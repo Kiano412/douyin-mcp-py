@@ -101,6 +101,7 @@ class PublishAttempt:
     # (for pending-TTL expiry; immune to clock changes).
     submitted_at: float = field(default_factory=time.time)
     created_at: float = field(default_factory=time.monotonic)
+    publish_at: str | None = None
 
     def age_seconds(self) -> float:
         return time.monotonic() - self.created_at
@@ -135,7 +136,8 @@ class PublishAttempt:
         try:
             if not self.page.is_closed():
                 visible = self.page.locator(":visible")
-                published_notice = bool(await self.page.get_by_text("发布成功", exact=True).and_(visible).count())
+                success_text = re.compile(r"^(?:定时)?发布成功$") if self.publish_at else "发布成功"
+                published_notice = bool(await self.page.get_by_text(success_text, exact=True).and_(visible).count())
                 if await self.page.get_by_text("发布失败", exact=True).and_(visible).count():
                     return {**result, "status": "failed", "message": "Douyin displayed 发布失败."}
         except Error:
@@ -167,6 +169,6 @@ class PublishAttempt:
                 return {**result, "ok": True, "status": "published", "management_status": label or None}
             return {**result, "status": "listed", "message": "New work found in content management. Its final status is not shown."}
         if published_notice:
-            return {**result, "ok": True, "status": "published", "message": "Douyin displayed 发布成功."}
+            return {**result, "ok": True, "status": "published", "message": "Douyin displayed a publish success notice."}
         return {**result, "status": "unconfirmed", "risk": risk_unknown(),
                 "message": "No publication result was confirmed. Check content management before any new submission."}

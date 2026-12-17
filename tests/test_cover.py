@@ -152,6 +152,12 @@ class FakeLocator:
     async def is_visible(self):
         return self.page._present(self.kind, self.key)
 
+    async def scroll_into_view_if_needed(self, timeout=None):
+        pass
+
+    async def bounding_box(self):
+        return {"x": 0, "y": 0, "width": 10, "height": 10}
+
     async def click(self):
         self.page.clicked.append(self.key)
         self.page.on_click(self.key)
@@ -169,10 +175,15 @@ class FakePage:
         self.selectors = set(selectors)
         self.clicked, self.uploaded = [], []
         self.keyboard = SimpleNamespace(press=self._press)
+        self.url = "https://creator.douyin.com/fake"
+        self.mouse = SimpleNamespace(wheel=self._wheel)
 
     async def _press(self, key):
         self.clicked.append(f"key:{key}")
-        self.texts.clear()
+        if key == "Escape":
+            pass  # closes popups only, page texts remain
+        else:
+            self.texts.clear()
 
     def _present(self, kind, key):
         if kind == "text":
@@ -191,6 +202,9 @@ class FakePage:
         return FakeLocator(self, "role", name)
 
     async def wait_for_timeout(self, ms):
+        pass
+
+    async def _wheel(self, x, y):
         pass
 
     def on_click(self, key):

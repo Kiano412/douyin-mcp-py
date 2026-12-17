@@ -309,6 +309,15 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 if await sugg.count() and await sugg.is_visible():
                     await sugg.click()
                     await page.wait_for_timeout(600)
+                else:
+                    # No exact topic: take the first suggestion, the
+                    # closest semantic match the platform offers.
+                    first = page.locator("text=/^#\s/").first
+                    if await first.count() and await first.is_visible():
+                        log.info("tag %s: no exact suggestion, using first: %s",
+                                 tag, await first.inner_text())
+                        await first.click()
+                        await page.wait_for_timeout(600)
                 await page.keyboard.press("Escape")
                 neutral = page.get_by_text("基础信息", exact=True).first
                 if await neutral.count():

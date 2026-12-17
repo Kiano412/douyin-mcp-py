@@ -56,7 +56,7 @@ async def main() -> None:
               innerHeight: window.innerHeight, candidates: out, inputs};
     }""")
     print(json.dumps(dump, ensure_ascii=False, indent=1))
-    shot = Path(CONFIG.data_dir) / "probe" / "cover-entry-probe.png"
+    shot = Path(CONFIG.media_dir).parent / "probe" / "cover-entry-probe.png"
     shot.parent.mkdir(parents=True, exist_ok=True)
     await page.screenshot(path=str(shot), full_page=True)
     print("screenshot:", shot)

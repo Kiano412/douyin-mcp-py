@@ -453,6 +453,15 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
     False means the cover was NOT confirmed applied and the caller
     must abort rather than publish with the default cover.
     """
+    # Close any topic suggestion popup first: it covers the entry.
+    try:
+        await page.keyboard.press("Escape")
+        neutral = page.get_by_text("基础信息", exact=True).first
+        if await neutral.count():
+            await neutral.click()
+        await _wait(page, 600)
+    except Exception:
+        pass
     if not await _click_first_text(page, sel.COVER_OPEN_BUTTON_TEXTS):
         # Entry may sit below the fold or appear on image hover.
         try:

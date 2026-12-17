@@ -200,8 +200,12 @@ async def _fill_first(page, selectors: list[str], text: str) -> bool:
                 try:
                     await page.keyboard.press("Escape")
                     await page.wait_for_timeout(400)
-                    await page.keyboard.press("Tab")
-                    await page.wait_for_timeout(400)
+                    # Escape alone does not close the topic popup
+                    # (probe 2026-12-17); click a safe neutral label.
+                    neutral = page.get_by_text("基础信息", exact=True).first
+                    if await neutral.count():
+                        await neutral.click()
+                    await page.wait_for_timeout(600)
                 except Exception:
                     pass
                 return True

@@ -484,20 +484,23 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
             log.warning("cover diagnostics failed: %s", exc)
         log.warning("cover flow failed at step: feed file")
         return False
-    # Crop step, then final cover-settings confirmation. Each may
-    # take a moment to appear; poll briefly for each.
-    for labels in (["确定裁剪", "完成裁剪"], ["确定封面设置", "完成", "确定"]):
+    # Confirm steps vary (确定裁剪 / 确定封面设置 / plain 确定 on the
+    # 设置封面 page, verified by screenshot 2026-12-17): click the
+    # first matching confirm, repeat until back on the publish form.
+    for _ in range(3):
+        if await _any_text_visible(page, ["编辑封面"]) and not await _any_text_visible(page, ["设置封面"]):
+            return True
         deadline = time.monotonic() + 10
         clicked = False
         while time.monotonic() < deadline:
-            if await _click_first_text(page, labels):
+            if await _click_first_text(page, ["确定裁剪", "完成裁剪", "确定封面设置", "确定", "完成"]):
                 clicked = True
                 break
             await _wait(page, 500)
         if not clicked:
-            log.warning("cover flow failed at step: confirm %s", labels)
+            log.warning("cover flow failed at step: confirm")
             return False
-        await _wait(page, 1200)
+        await _wait(page, 1500)
     # Back on the publish form: 编辑封面 entry visible again.
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:

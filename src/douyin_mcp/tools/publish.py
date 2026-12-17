@@ -22,7 +22,6 @@ from .cover import (
     validate_cover_image,
 )
 from .human import human_click, human_type
-from .publish_settings import VISIBILITY_LABELS, apply_publish_settings, validate_publish_at
 from .publish_status import PublishAttempt
 from .risk import risk_unknown
 
@@ -30,6 +29,7 @@ log = logging.getLogger(__name__)
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 VIDEO_EXTS = {".mp4", ".mov", ".webm"}
+VISIBILITY_LABELS = {"private": "仅自己可见", "public": "公开"}
 # Shared with delete_cookies (see safety.OPERATION_LOCK): a logout can
 # never land while a publish flow is running.
 _publish_lock = OPERATION_LOCK
@@ -53,14 +53,22 @@ def _validate_files(paths: list[str], allowed_exts: set[str], kind: str) -> list
     return resolved
 
 
-def _prepare_cover(cover: str | None) -> tuple[str | None, dict | None]:
-    """Validate a video or article cover at prepare time."""
+def _prepare_cover(cover: str | None, implicit_candidate: str | None) -> tuple[str | None, dict | None]:
+    """Validate the cover at prepare time.
+
+    An explicit cover with an unsupported format (e.g. webp) is a hard
+    error here, not a mysterious upload failure later. Without an explicit
+    cover, the first image is the likely cover candidate: validate it and
+    surface warnings (not hard errors) in the preview.
+    """
     if cover:
         resolved = resolve_media_file(CONFIG.media_dir, cover)
         check = validate_cover_image(resolved)
         if not check["ok"]:
             raise SafetyError("; ".join(check["errors"]))
         return str(resolved), check
+    if implicit_candidate:
+        return None, validate_cover_image(implicit_candidate)
     return None, None
 
 
@@ -70,7 +78,7 @@ def _validate_visibility(visibility: str) -> None:
     # the private-by-default rule exists to prevent.
     if visibility not in VISIBILITY_LABELS:
         raise SafetyError(
-            "visibility must be 'private', 'friends', or 'public'"
+            "visibility must be 'private' (default) or 'public' (explicit)"
         )
 
 
@@ -81,38 +89,34 @@ async def prepare_publish_image_text(
     tags: list[str] | None = None,
     cover: str | None = None,
     visibility: str = "private",
-    allow_download: bool | None = None,
-    publish_at: str | None = None,
 ) -> dict:
     """Validate an image-text post and return a preview + confirm token.
 
     Does NOT publish anything. Review the preview, then call
     confirm_publish_image_text with the token within 10 minutes.
-    Douyin uses the uploaded images for the cover. Omit ``cover`` for image-text.
-    ``visibility`` defaults to private. ``allow_download=None`` uses the platform default.
-    ``publish_at=None`` publishes immediately; otherwise use Beijing time, YYYY-MM-DD HH:MM.
+    Optional ``cover`` is a media-dir-relative cover image (jpg/png);
+    if it cannot be applied at publish time, publishing aborts instead
+    of silently using the default cover.
+    Visibility defaults to "private" (仅自己可见); pass "public"
+    explicitly to publish publicly.
     """
     _validate_visibility(visibility)
-    validate_publish_at(publish_at)
-    if cover is not None:
-        raise SafetyError("图文使用平台默认封面，请去掉 cover 参数")
     files = _validate_files(images, IMAGE_EXTS, "image")
+    cover_path, cover_check = _prepare_cover(cover, files[0])
     payload = {
         "title": title.strip(),
         "description": description.strip(),
         "tags": tags or [],
         "images": files,
-        "cover": None,
+        "cover": cover_path,
         "visibility": visibility,
-        "allow_download": allow_download,
-        "publish_at": publish_at,
     }
     if not payload["title"]:
         raise SafetyError("title must not be empty")
     token = CONFIRM_STORE.prepare("image_text", payload)
     return {
         "preview": payload,
-        "cover_check": None,
+        "cover_check": cover_check,
         "confirm_token": token,
         "expires_in_seconds": CONFIRM_STORE.ttl,
         "next_step": "Review, then call confirm_publish_image_text(confirm_token).",
@@ -126,21 +130,18 @@ async def prepare_publish_video(
     tags: list[str] | None = None,
     cover: str | None = None,
     visibility: str = "private",
-    allow_download: bool | None = None,
-    publish_at: str | None = None,
 ) -> dict:
     """Validate a video post and return a preview + confirm token.
 
     Optional ``cover`` is a media-dir-relative cover image (jpg/png);
     if it cannot be applied at publish time, publishing aborts instead
     of silently using the default cover.
-    ``visibility`` defaults to private. ``allow_download=None`` uses the platform default.
-    ``publish_at=None`` publishes immediately; otherwise use Beijing time, YYYY-MM-DD HH:MM.
+    Visibility defaults to "private" (仅自己可见); pass "public"
+    explicitly to publish publicly.
     """
     _validate_visibility(visibility)
-    validate_publish_at(publish_at)
     files = _validate_files([video], VIDEO_EXTS, "video")
-    cover_path, cover_check = _prepare_cover(cover)
+    cover_path, cover_check = _prepare_cover(cover, None)
     payload = {
         "title": title.strip(),
         "description": description.strip(),
@@ -148,8 +149,6 @@ async def prepare_publish_video(
         "video": files[0],
         "cover": cover_path,
         "visibility": visibility,
-        "allow_download": allow_download,
-        "publish_at": publish_at,
     }
     if not payload["title"]:
         raise SafetyError("title must not be empty")
@@ -177,7 +176,7 @@ async def prepare_publish_article(
         raise SafetyError("article summary must contain at most 30 characters")
     if not cover.strip():
         raise SafetyError("article requires a JPG or PNG cover in the media directory")
-    cover_path, cover_check = _prepare_cover(cover)
+    cover_path, cover_check = _prepare_cover(cover, None)
     payload = {"title": title, "body": body, "summary": summary, "cover": cover_path,
                "visibility": visibility}
     return {
@@ -223,7 +222,7 @@ def _screenshot(page, name: str):
     return CONFIG.screenshot_dir / f"{name}-{int(time.time())}.png"
 
 
-async def _insert_topic(page, editor, tag: str) -> str:
+async def _insert_topic(page, editor, tag: str) -> None:
     mentions = editor.locator('[data-mention="#"]')
     previous_count = await mentions.count()
     await human_type(editor, f" #{tag}", append=True)
@@ -248,18 +247,6 @@ async def _insert_topic(page, editor, tag: str) -> str:
     if inserted_name != selected_name:
         raise SafetyError(f"Topic {tag} did not match the selected suggestion {selected}")
     log.info("tag %s: selected %s: %s", tag, match_type, selected)
-    return selected
-
-
-async def _check_topic_layout(editor, description: str, selected_topics: list[str]) -> None:
-    def normalized(text: str) -> str:
-        return " ".join(re.sub(r"[\u200b\ufeff]", "", text).split())
-
-    expected = normalized(" ".join([description, *selected_topics]))
-    actual = normalized(await editor.inner_text())
-    mentions = await editor.locator('[data-mention="#"]').all_inner_texts()
-    if actual != expected or [normalized(tag) for tag in mentions] != [normalized(tag) for tag in selected_topics]:
-        raise SafetyError("Description and structured topics are not in the expected order")
 
 
 async def _fill_article(page, payload: dict) -> dict:
@@ -309,8 +296,6 @@ async def _do_publish(payload: dict, kind: str) -> dict:
         return result
 
     try:
-        if kind != "article":
-            validate_publish_at(payload.get("publish_at"))
         await goto(page, sel.CREATOR_UPLOAD)
         await page.wait_for_timeout(3000)
         if any(k in page.url for k in ("login", "passport")):
@@ -321,8 +306,6 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             })
         title_text = payload["title"]
         desc_text = ""
-        selected_topics: list[str] = []
-        editor = None
         if kind == "article":
             cover_result = await _fill_article(page, payload)
         else:
@@ -348,8 +331,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             for tag in payload["tags"]:
                 editor = page.locator(", ".join(sel.DESC_INPUT_SELECTORS)).and_(page.locator(":visible")).first
                 try:
-                    selected_topics.append(await _insert_topic(page, editor, tag))
-                    await _check_topic_layout(editor, payload["description"], selected_topics)
+                    await _insert_topic(page, editor, tag)
                 except (Error, SafetyError) as exc:
                     log.warning("Topic %s could not be confirmed: %s", tag, exc)
                     shot = _screenshot(page, "topic-not-applied")
@@ -361,10 +343,8 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 if await neutral.count():
                     await neutral.click()
                 await page.wait_for_timeout(400)
-            cover_path = payload.get("cover") if kind == "video" else None
-            if kind == "image_text":
-                cover_result = {"ok_to_publish": True, "detail": "using platform default image cover"}
-            elif cover_path and not await maybe_open_cover_editor(page, cover_path):
+            cover_path = payload.get("cover")
+            if cover_path and not await maybe_open_cover_editor(page, cover_path):
                 # Explicit cover was never fed into the cover editor.
                 # Abort with a clear error; do not silently publish with
                 # the default cover.
@@ -378,10 +358,9 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                     ),
                     "screenshot": str(shot),
                 })
-            else:
-                cover_result = await handle_cover_dialog(
-                    page, cover_path, CONFIG, explicit_cover=bool(cover_path)
-                )
+            cover_result = await handle_cover_dialog(
+                page, cover_path, CONFIG, explicit_cover=bool(cover_path)
+            )
         if not cover_result["ok_to_publish"]:
             shot = _screenshot(page, "cover-failed")
             await page.screenshot(path=str(shot))
@@ -391,21 +370,13 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 "screenshot": str(shot),
             })
         option = None
-        settings = None
         visibility_label = VISIBILITY_LABELS.get(payload.get("visibility"))
-        if kind != "article":
-            try:
-                settings = await apply_publish_settings(page, payload)
-            except (Error, SafetyError) as exc:
-                shot = _screenshot(page, "publish-settings")
-                await page.screenshot(path=str(shot))
-                return finish({"ok": False, "error": str(exc), "screenshot": str(shot)})
-        elif visibility_label:
+        if visibility_label:
             option = page.locator("label").filter(has_text=re.compile(rf"^\s*{visibility_label}\s*$")).first
             if not await option.is_visible():
                 return finish({"ok": False, "error": f"visibility option {visibility_label} not found; nothing was published"})
             if await option.get_attribute("data-checked") != "true":
-                await option.scroll_into_view_if_needed(timeout=8000)
+                await option.scroll_into_view_if_needed()
                 await human_click(page, option)
 
         # Select exactly one visible submit button. A click error is ambiguous,
@@ -414,25 +385,21 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             button = page.get_by_role("button", name=text, exact=True).first
             if not await button.is_visible():
                 continue
+            # Video upload/transcode can keep publish disabled well past
+            # form render (probe 2026-12-17: form 5s, enabled 9.5s for a
+            # tiny file). Poll instead of clicking a disabled button.
+            for _ in range(60):
+                if await button.is_enabled():
+                    break
+                await page.wait_for_timeout(2000)
+            else:
+                return finish({"ok": False, "error": "publish button stayed disabled (upload not finished?); nothing was published"})
+            await button.scroll_into_view_if_needed()
             attempt = await PublishAttempt.create(page, title_text, desc_text)
-            attempt.publish_at = payload.get("publish_at")
             # No bring_to_front here: routine publishing must not
             # steal OS focus. Only verification surfaces the window.
             if option is not None and await option.get_attribute("data-checked") != "true":
                 return finish({"ok": False, "error": f"visibility {visibility_label} could not be verified; nothing was published"})
-            if settings is not None:
-                try:
-                    await settings.verify()
-                except (Error, SafetyError) as exc:
-                    return finish({"ok": False, "error": str(exc)})
-            if editor is not None:
-                try:
-                    await _check_topic_layout(editor, payload["description"], selected_topics)
-                except (Error, SafetyError) as exc:
-                    log.warning("Topic layout could not be confirmed before publish: %s", exc)
-                    shot = _screenshot(page, "topic-layout-invalid")
-                    await page.screenshot(path=str(shot))
-                    return finish({"ok": False, "error": "Topics are not grouped after the description", "screenshot": str(shot)})
             _pending_publish = attempt
             try:
                 await browser_action(button.click, timeout=10000)
@@ -502,10 +469,6 @@ async def _expire_pending_if_needed() -> dict | None:
 async def _publish_status(attempt: PublishAttempt) -> dict:
     global _pending_publish
     result = await attempt.status()
-    if attempt.publish_at is not None:
-        result["publish_at"] = attempt.publish_at
-        if result["ok"] and result["status"] == "published":
-            result.update(status="scheduled", publish_status="scheduled")
     if result["status"] in {"verification_required", "unconfirmed"} and not CONFIG.headless:
         if not attempt.page.is_closed():
             try:

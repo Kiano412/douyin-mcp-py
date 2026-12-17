@@ -406,7 +406,15 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 await page.wait_for_timeout(3000)
             except Error:
                 log.info("Publish click or resulting navigation could not be confirmed")
+            # Video submissions confirm slowly (upload finishes after the
+            # click; work list lags). Poll the same attempt instead of
+            # returning unconfirmed on the first check (2026-12-17).
             result = await _publish_status(attempt)
+            for _ in range(18):
+                if result.get("status") != "unconfirmed":
+                    break
+                await page.wait_for_timeout(5000)
+                result = await _publish_status(attempt)
             return finish({**result, "filled_description": True})
         shot = _screenshot(page, "publish-btn")
         await page.screenshot(path=str(shot))

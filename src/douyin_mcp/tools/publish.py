@@ -6,6 +6,7 @@ page, and it requires the single-use token issued by prepare_*.
 from __future__ import annotations
 
 import logging
+import pathlib
 import re
 import time
 
@@ -388,7 +389,14 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             # Video upload/transcode can keep publish disabled well past
             # form render (probe 2026-12-17: form 5s, enabled 9.5s for a
             # tiny file). Poll instead of clicking a disabled button.
-            for _ in range(60):
+            media_mb = sum(
+                pathlib.Path(f).stat().st_size for f in
+                ([payload["video"]] if kind == "video" else payload.get("images", []))
+                if pathlib.Path(f).exists()
+            ) / 1e6
+            # Slow networks: budget ~20s per MB, floor 2min, cap 15min.
+            enabled_budget = int(min(900, max(120, media_mb * 20)))
+            for _ in range(enabled_budget // 2):
                 if await button.is_enabled():
                     break
                 await page.wait_for_timeout(2000)
@@ -414,7 +422,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             # click; work list lags). Poll the same attempt instead of
             # returning unconfirmed on the first check (2026-12-17).
             result = await _publish_status(attempt)
-            for _ in range(18):
+            for _ in range(60):  # up to ~5min post-click confirmation
                 if result.get("status") != "unconfirmed":
                     break
                 await page.wait_for_timeout(5000)

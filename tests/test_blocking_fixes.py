@@ -158,13 +158,14 @@ def test_maybe_open_cover_editor_no_dialog_feeds_nothing():
     assert page.uploaded == []
 
 
-def test_maybe_open_cover_editor_feeds_dialog_input():
+def test_maybe_open_cover_editor_requires_crop_confirmation():
     page = _FakePage(
         texts={"编辑封面", "封面上传失败"},
         selectors={"[role='dialog'] input[type='file']"},
     )
     fed = asyncio.run(maybe_open_cover_editor(page, "/tmp/cover.jpg"))
-    assert fed is True
+    # An uploaded file alone does not complete the cover flow.
+    assert fed is False
     assert page.uploaded == [("[role='dialog'] input[type='file']", "/tmp/cover.jpg")]
 
 
@@ -222,7 +223,7 @@ def test_delete_cookies_shares_publish_lock():
 def _pending_attempt(age_seconds=0):
     page = AsyncMock()
     page.is_closed = lambda: False
-    attempt = PublishAttempt(page, "Test post", (1, "已发布"), "pending-id")
+    attempt = PublishAttempt(page, "Test post", {"count": 1, "label": "", "work_status": None}, "pending-id")
     attempt.created_at = time.monotonic() - age_seconds
     return page, attempt
 
@@ -285,9 +286,9 @@ def test_same_title_count_increment_confirms(monkeypatch):
     page.is_closed = lambda: False
     page.frames = []
     page.get_by_text.return_value.and_.return_value.count = AsyncMock(return_value=0)
-    attempt = PublishAttempt(page, "Test post", (1, "已发布"), "pending-id")
+    attempt = PublishAttempt(page, "Test post", {"count": 1, "label": "", "work_status": None}, "pending-id")
     monkeypatch.setattr(
-        publish_status, "management_status", AsyncMock(return_value=(2, "私密"))
+        publish_status, "management_status", AsyncMock(return_value={"count": 2, "label": "", "work_status": {"publish_status": "published", "audit_status": "approved", "visibility": "private"}})
     )
     result = asyncio.run(attempt.status())
     assert result["ok"] is True and result["status"] == "published"

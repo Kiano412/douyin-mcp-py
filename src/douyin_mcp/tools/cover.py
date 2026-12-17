@@ -22,6 +22,8 @@ import struct
 import time
 from pathlib import Path
 
+from playwright.async_api import Error
+
 from .. import selectors as sel
 from ..browser import browser_action
 
@@ -454,7 +456,7 @@ async def handle_cover_dialog(
                 )}
 
 
-async def maybe_open_cover_editor(page, cover_path: str) -> bool:
+async def maybe_open_cover_editor(page, cover_path: str, *, video: bool = False) -> bool:
     """Drive the cover editor page end to end (verified 2026-12-17):
 
     编辑封面 -> 上传封面 -> 选择文件 -> 裁剪封面 -> 确定裁剪
@@ -525,10 +527,24 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
             log.warning("cover diagnostics failed: %s", exc)
         log.warning("cover flow failed at step: feed file")
         return False
+    if video:
+        visible = page.locator(":visible")
+        video_editor = page.get_by_text("设置竖封面", exact=True).and_(visible)
+        horizontal_prompt = page.get_by_role("dialog").filter(
+            has=page.get_by_text("设置横封面获更多流量", exact=True)
+        ).and_(visible)
+
     # Confirm steps vary (确定裁剪 / 确定封面设置 / plain 确定 on the
     # 设置封面 page, verified by screenshot 2026-12-17): click the
     # first matching confirm, repeat until back on the publish form.
     async def returned_to_form():
+        if video:
+            return (
+                not await video_editor.count()
+                and not await horizontal_prompt.count()
+                and await _any_text_visible(page, ["暂存离开"])
+                and not await _any_text_visible(page, sel.COVER_FAILURE_TEXTS)
+            )
         return await _any_text_visible(page, ["编辑封面"]) and not await _any_text_visible(
             page, ["设置封面", "裁剪封面", *sel.COVER_FAILURE_TEXTS]
         )
@@ -541,6 +557,21 @@ async def maybe_open_cover_editor(page, cover_path: str) -> bool:
         while time.monotonic() < deadline:
             if confirmation and await returned_to_form():
                 return True
+            if video and await horizontal_prompt.count():
+                # Saving the vertical cover can offer an additional,
+                # optional horizontal cover. The prepared file is vertical.
+                skip = horizontal_prompt.get_by_role("button", name="暂不设置", exact=True)
+                if await skip.count() != 1:
+                    log.warning("cover flow failed at step: optional horizontal cover")
+                    return False
+                try:
+                    await browser_action(skip.click, timeout=5000)
+                    await video_editor.wait_for(state="hidden", timeout=15000)
+                except Error as exc:
+                    log.warning("cover flow failed at step: close video cover editor (%s)", type(exc).__name__)
+                    return False
+                log.info("Video cover saved after declining optional horizontal cover")
+                return await returned_to_form()
             if await _click_first_text(page, ["确定裁剪", "完成裁剪", "确定封面设置", "确定", "完成"]):
                 clicked = True
                 break

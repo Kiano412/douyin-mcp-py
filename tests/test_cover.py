@@ -146,6 +146,16 @@ class FakeLocator:
     def nth(self, i):
         return self if i == 0 else FakeLocator(self.page, "none", "")
 
+    def and_(self, other):
+        return self
+
+    def filter(self, *, has):
+        return FakeLocator(self.page, "dialog", has.key)
+
+    def get_by_role(self, role, name=None, exact=False):
+        key = name if self.kind == "dialog" and self.page._present("dialog", self.key) else ""
+        return FakeLocator(self.page, "scoped role" if key else "none", key)
+
     async def count(self):
         return 1 if self.page._present(self.kind, self.key) else 0
 
@@ -154,6 +164,10 @@ class FakeLocator:
 
     async def scroll_into_view_if_needed(self, timeout=None):
         pass
+
+    async def wait_for(self, *, state, timeout=None):
+        assert state == "hidden"
+        assert not await self.is_visible()
 
     async def bounding_box(self):
         return {"x": 0, "y": 0, "width": 10, "height": 10}
@@ -190,6 +204,8 @@ class FakePage:
             return any(key in t for t in self.texts)
         if kind == "role":
             return any(key in t for t in self.texts)
+        if kind in {"dialog", "scoped role"}:
+            return key in self.texts
         return key in self.selectors
 
     def locator(self, selector):
@@ -330,3 +346,30 @@ def test_maybe_open_cover_editor_full_flow():
     page.on_upload = on_upload
     assert asyncio.run(maybe_open_cover_editor(page, "cover.jpg")) is True
     assert page.uploaded == ["cover.jpg"]
+
+
+def test_video_cover_returns_to_form_after_optional_horizontal_prompt(monkeypatch):
+    from douyin_mcp.tools import cover
+
+    async def immediate(action, *args, **kwargs):
+        return await action(*args, **kwargs)
+
+    monkeypatch.setattr(cover, "browser_action", immediate)
+    page = FakePage(texts={"编辑封面", "暂存离开"})
+
+    def on_click(key):
+        if key == "编辑封面":
+            page.texts = {"设置竖封面", "上传封面", "暂存离开"}
+            page.selectors.add("div[class*='cover-upload'] input[type='file']")
+        elif key == "确定裁剪":
+            page.texts = {"设置竖封面", "完成", "暂存离开"}
+        elif key == "完成":
+            page.texts = {"设置竖封面", "设置横封面获更多流量", "暂不设置", "暂存离开"}
+        elif key == "暂不设置":
+            page.texts = {"编辑封面", "暂存离开"}
+
+    page.on_click = on_click
+    page.on_upload = lambda: page.texts.add("确定裁剪")
+    assert asyncio.run(maybe_open_cover_editor(page, "cover.jpg", video=True)) is True
+    assert page.uploaded == ["cover.jpg"]
+    assert page.clicked[-3:] == ["确定裁剪", "完成", "暂不设置"]

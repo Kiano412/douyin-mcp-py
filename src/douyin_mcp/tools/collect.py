@@ -137,17 +137,21 @@ def _delta(current: list[dict], previous: list[dict]) -> list[dict]:
     return out
 
 
-async def collect_snapshot() -> dict:
-    """Collect works + overview, persist JSON snapshot and CSV export,
-    and report metric deltas against the previous snapshot."""
+async def collect_snapshot(persist: bool = True, limit: int = 100) -> dict:
+    """Own account data in one call: overview + works with metrics
+    and status. persist=True also writes JSON snapshot + CSV export
+    and reports deltas vs the previous snapshot; persist=False is a
+    quick read-only look (replaces list_works/get_account_overview)."""
     payload = await _fetch_work_list()
     if payload is None:
         return {"ok": False, "error": "work_list response not captured; "
                 "check login state, then retry."}
-    works = [parse_work(i) for i in (payload.get("aweme_list") or [])]
+    works = [parse_work(i) for i in (payload.get("aweme_list") or [])][:max(1, min(limit, 100))]
     snapshot = {"collected_at": _now(), "source": "api",
                 **parse_overview(payload), "works": works}
 
+    if not persist:
+        return {"ok": True, "persisted": False, **snapshot}
     snap_dir = _snapshot_dir()
     snap_dir.mkdir(parents=True, exist_ok=True)
     latest = snap_dir / "latest.json"

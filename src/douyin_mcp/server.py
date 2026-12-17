@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .config import CONFIG
 from .browser import BROWSER
-from .tools import collect, login, peer, publish, search, transcript
+from .tools import collect, login, peer, publish, transcript
 
 logging.basicConfig(
     level=logging.INFO,
@@ -53,8 +53,6 @@ mcp.tool()(login.prepare_delete_cookies)
 mcp.tool()(login.delete_cookies)
 
 # --- collect (read-only) ---
-mcp.tool()(collect.list_works)
-mcp.tool()(collect.get_account_overview)
 mcp.tool()(collect.collect_snapshot)
 
 # --- transcript (own via CLI, competitor via optional Whisper) ---
@@ -68,7 +66,6 @@ mcp.tool()(peer.collect_peer_data)
 mcp.tool()(peer.analyze_peer_data)
 
 # --- search ---
-mcp.tool()(search.search_posts)
 
 # --- publish (two-step) ---
 mcp.tool()(publish.prepare_publish_image_text)

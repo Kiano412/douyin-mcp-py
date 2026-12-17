@@ -82,7 +82,8 @@ def _matches(work: dict, keywords: list[str], min_likes: int) -> bool:
 
 async def collect_peer_data(keyword: str, limit: int = 20,
                             min_likes: int = 0,
-                            match_keywords: list[str] | None = None) -> dict:
+                            match_keywords: list[str] | None = None,
+                            persist: bool = True) -> dict:
     """Search keyword, collect peer-brand works matching the rules.
 
     Random 3-8s pacing between scrolls. Stores merged deduped data
@@ -124,6 +125,9 @@ async def collect_peer_data(keyword: str, limit: int = 20,
         if not page.is_closed():
             await page.close()
 
+    if not persist:
+        return {"ok": True, "keyword": keyword, "collected": len(result),
+                "works": result, "persisted": False}
     store = _peer_dir() / "peer-data.json"
     existing = []
     if store.exists():
@@ -145,6 +149,9 @@ async def collect_peer_data(keyword: str, limit: int = 20,
 
 def analyze_peer_data(top_n: int = 10) -> dict:
     """Aggregate stored peer data: top works, title terms, metric medians."""
+    if not persist:
+        return {"ok": True, "keyword": keyword, "collected": len(result),
+                "works": result, "persisted": False}
     store = _peer_dir() / "peer-data.json"
     if not store.exists():
         return {"ok": False, "error": "no peer data yet; run collect_peer_data first"}

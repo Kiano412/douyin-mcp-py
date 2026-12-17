@@ -312,7 +312,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 else:
                     # No exact topic: take the first suggestion, the
                     # closest semantic match the platform offers.
-                    first = page.locator("text=/^#\s/").first
+                    first = page.locator(r"text=/^#\s/").first
                     if await first.count() and await first.is_visible():
                         log.info("tag %s: no exact suggestion, using first: %s",
                                  tag, await first.inner_text())

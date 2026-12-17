@@ -149,9 +149,6 @@ async def collect_peer_data(keyword: str, limit: int = 20,
 
 def analyze_peer_data(top_n: int = 10) -> dict:
     """Aggregate stored peer data: top works, title terms, metric medians."""
-    if not persist:
-        return {"ok": True, "keyword": keyword, "collected": len(result),
-                "works": result, "persisted": False}
     store = _peer_dir() / "peer-data.json"
     if not store.exists():
         return {"ok": False, "error": "no peer data yet; run collect_peer_data first"}

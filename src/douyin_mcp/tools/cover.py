@@ -310,13 +310,18 @@ async def _any_text_visible(page, texts: list[str]) -> bool:
 
 async def _click_first_text(page, texts: list[str]) -> bool:
     for text in texts:
-        try:
-            btn = page.get_by_role("button", name=text, exact=False).first
-            if await btn.count() > 0 and await btn.is_visible():
-                await browser_action(btn.click)
-                return True
-        except Exception:
-            continue
+        for make in (
+            lambda: page.get_by_role("button", name=text, exact=False).first,
+            # e.g. "编辑封面" is clickable text, not a button role
+            lambda: page.get_by_text(text, exact=True).first,
+        ):
+            try:
+                el = make()
+                if await el.count() > 0 and await el.is_visible():
+                    await browser_action(el.click)
+                    return True
+            except Exception:
+                continue
     return False
 
 
@@ -435,22 +440,52 @@ async def handle_cover_dialog(
 
 
 async def maybe_open_cover_editor(page, cover_path: str) -> bool:
-    """Feed an explicitly prepared cover into the cover editor.
+    """Drive the cover editor page end to end (verified 2026-12-17):
 
-    Returns True only when the file was actually set on a dialog-scoped
-    file input while a cover dialog was present. False means the cover
-    was NOT applied and the caller must abort rather than publish with
-    the default cover.
+    编辑封面 -> 上传封面 -> 选择文件 -> 裁剪封面 -> 确定裁剪
+    -> 确定封面设置 -> 返回发布表单
+
+    Returns True only after the flow returns to the publish form.
+    False means the cover was NOT confirmed applied and the caller
+    must abort rather than publish with the default cover.
     """
-    if await _dialog_state(page) != "no_dialog":
-        return await _retry_cover_upload(page, cover_path)
     if not await _click_first_text(page, sel.COVER_OPEN_BUTTON_TEXTS):
         return False
-    # Wait for the dialog to actually appear before feeding the file;
-    # feeding earlier risks hitting the post's own upload input.
-    deadline = time.monotonic() + 5
+    await _wait(page, 1500)
+    # Upload tab (may already be active)
+    await _click_first_text(page, ["上传封面"])
+    await _wait(page, 800)
+    # Feed the file: dialog-scoped inputs first, then any image input
+    # on the editor page (we are no longer on the publish form).
+    fed = False
+    for selector in [*sel.COVER_FILE_INPUT_SELECTORS, "input[type='file'][accept*='image']"]:
+        try:
+            el = page.locator(selector).first
+            if await el.count() > 0:
+                await browser_action(el.set_input_files, cover_path)
+                fed = True
+                break
+        except Exception:
+            continue
+    if not fed:
+        return False
+    # Crop step, then final cover-settings confirmation. Each may
+    # take a moment to appear; poll briefly for each.
+    for labels in (["确定裁剪", "完成裁剪"], ["确定封面设置", "完成", "确定"]):
+        deadline = time.monotonic() + 10
+        clicked = False
+        while time.monotonic() < deadline:
+            if await _click_first_text(page, labels):
+                clicked = True
+                break
+            await _wait(page, 500)
+        if not clicked:
+            return False
+        await _wait(page, 1200)
+    # Back on the publish form: 编辑封面 entry visible again.
+    deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
+        if await _any_text_visible(page, ["编辑封面"]):
+            return True
         await _wait(page, 500)
-        if await _dialog_state(page) != "no_dialog":
-            return await _retry_cover_upload(page, cover_path)
     return False

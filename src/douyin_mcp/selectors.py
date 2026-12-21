@@ -9,6 +9,7 @@ selector stops matching, so failures are diagnosable.
 CREATOR_HOME = "https://creator.douyin.com/"
 CREATOR_UPLOAD = "https://creator.douyin.com/creator-micro/content/upload"
 CREATOR_MANAGE = "https://creator.douyin.com/creator-micro/content/manage"
+CREATOR_WORK_DETAIL = "https://creator.douyin.com/creator-micro/work-management/work-detail/{work_id}"
 WEB_HOME = "https://www.douyin.com/"
 WEB_SEARCH = "https://www.douyin.com/search/{keyword}?type=video"
 

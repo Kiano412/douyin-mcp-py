@@ -1,6 +1,6 @@
 {
   "name": "douyin-mcp-private",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "本机运行的抖音创作者中心 MCP 私测插件",
   "author": {
     "name": "Kiano412"
@@ -10,7 +10,7 @@
   "interface": {
     "displayName": "抖音创作者中心（私测）",
     "shortDescription": "在本机连接抖音创作者中心",
-    "longDescription": "使用自己的抖音账号扫码，在本机检查登录、读取作品数据，并预览和确认图文或视频发布。",
+    "longDescription": "使用自己的抖音账号扫码，在本机读取单条作品分析和录制视频音轨，并预览和确认作品发布。",
     "developerName": "Kiano412",
     "category": "Productivity"
   }

@@ -24,6 +24,7 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 
 | 工具 | 说明 |
 |---|---|
+| `get_own_work_insights(work_id, sections=None)` | 只读查看自有作品详情里的总览、流量、观众、评论热词和评论管理。可按板块查询。 |
 | `check_login_status(surface)` | surface=creator/web，判断是否已登录，尽量返回昵称 |
 | `get_login_qrcode(surface)` | 打开并保留扫码页，返回二维码供用户扫码；手机确认后调用 `check_login_status` |
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
@@ -93,6 +94,14 @@ python3 -m venv .venv
 标题和发布描述可用于筛选。口播分析使用音轨转写的正文。MCP 返回样本和原始数据，接入的 Agent 输出分析。每条录音独立调用，出现验证或其他风控信号时暂停流程。
 
 可直接对 Agent 说：「搜关键词 OPC，按点赞选 5 条候选。对选定的作品逐条转写口播，结合每条点赞、评论和收藏，分析开场、内容结构以及常见的结尾引导。结论附原视频链接和口播时间戳。」
+
+### 自有作品详情分析
+
+先用 `collect_snapshot(persist=False)` 取得作品 ID，再调用 `get_own_work_insights` 读取详情。可用板块为 `overview`（总览）、`traffic`（流量分析）、`audience`（观众分析）、`comment_keywords`（评论热词）和 `comments`（评论管理已加载的评论）。省略 `sections` 时读取全部板块。
+
+例如 `get_own_work_insights(work_id="7720000000000000000", sections=["traffic", "audience"])`。把示例 ID 换成你自己的作品 ID。
+
+百分比以页面数值和单位返回，例如 `{"value": 60, "unit": "%", "display": "60.00%"}`。`no_data` 表示平台明确显示暂无数据或返回了空结果，`unavailable` 表示本次未取得该板块。界面提供的样本门槛一并返回。以「万」「亿」缩写的数字保留显示值，精确数值为 `null`。总览趋势保留平台时间点和最早、最晚时间。评论管理只读取当前页加载的批次，需要更多一级评论时可调用 `fetch_own_work_comments`。
 
 ## 运行
 

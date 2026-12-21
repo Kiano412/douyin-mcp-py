@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .config import CONFIG
 from .browser import BROWSER
-from .tools import audio_capture, collect, comments, login, manage, peer, publish, transcript
+from .tools import audio_capture, collect, comments, insights, login, manage, peer, publish, transcript
 
 logging.basicConfig(
     level=logging.INFO,
@@ -40,6 +40,9 @@ mcp = FastMCP(
         "Douyin (抖音) automation prototype for the account owner's local "
         "machine. Publishing is two-step: prepare_* then confirm_publish with "
         "the issued token. Never publish without explicit user review. "
+        "For analytics on an owned work, get its work_id with collect_snapshot "
+        "and request the relevant sections with get_own_work_insights. Preserve "
+        "the platform's units, reporting periods, and sample thresholds in analysis. "
         "For peer-content analysis, use collect_peer_data with video_only=True to get "
         "candidate videos and engagement metrics. For each selected work, "
         "call capture_video_audio with its video_url, then pass the returned "
@@ -64,6 +67,7 @@ mcp.tool()(login.delete_cookies)
 
 # --- collect (read-only) ---
 mcp.tool()(collect.collect_snapshot)
+mcp.tool()(insights.get_own_work_insights)
 
 # --- transcript (own via CLI, competitor via optional Whisper) ---
 mcp.tool()(transcript.extract_transcript)

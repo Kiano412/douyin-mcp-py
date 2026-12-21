@@ -22,6 +22,7 @@ PROTOCOL_TOOLS = {
     "check_login_status",
     "get_login_qrcode",
     "collect_snapshot",
+    "get_own_work_insights",
     "prepare_publish_image_text",
     "prepare_publish_video",
     "prepare_publish_article",

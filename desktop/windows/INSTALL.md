@@ -1,6 +1,6 @@
 # 抖音创作者中心 Codex 桌面私测
 
-版本 `0.3.1`，适用于 Windows 上的 Codex 桌面版。安装时需要联网下载 Python 依赖和 Chromium。安装器会查找可用的 Python 3.11 或更新版本，包括已注册的 Python 和 Conda 环境。需要时从 [Python 官网](https://www.python.org/downloads/windows/) 安装，并勾选 **Add python.exe to PATH**。
+版本 `0.3.2`，适用于 Windows 上的 Codex 桌面版。安装时需要联网下载 Python 依赖和 Chromium。安装器会查找可用的 Python 3.11 或更新版本，包括已注册的 Python 和 Conda 环境。需要时从 [Python 官网](https://www.python.org/downloads/windows/) 安装，并勾选 **Add python.exe to PATH**。
 
 ## 1. 安装或升级
 
@@ -29,9 +29,13 @@ Agent 调用 `get_login_qrcode(surface="creator")` 后，用抖音 App 扫浏览
 
 ## 4. 单条视频录音和转写
 
-确认你拥有作品或已取得录音授权后，把抖音视频链接交给 Agent 调用 `capture_video_audio`。安装包已包含录音扩展，运行时临时加载，私密作品沿用当前账号的网页登录态。请在本机安装 FFmpeg 并加入 PATH，或将 `ffmpeg.exe` 放入插件运行环境的 `Scripts` 目录。录音成功后，将 `audio_path` 交给 `transcribe_media`。转写需要另外安装 Whisper 和模型。
+把选定的抖音视频链接交给 Agent 调用 `capture_video_audio`。安装包已包含录音扩展，运行时临时加载，私密作品沿用当前账号的网页登录态。请在本机安装 FFmpeg 并加入 PATH，或将 `ffmpeg.exe` 放入插件运行环境的 `Scripts` 目录。录音成功后，将 `audio_path` 交给 `transcribe_media`。转写需要另外安装 Whisper 和模型。录制与转写内容仅供个人学习研究，使用者自行承担与平台规则相关的风险。
 
 做同类作品分析时，先用 `collect_peer_data` 按关键词选取视频，再逐条录音和转写。让 Agent 用作品 ID 对齐搜索返回的互动数据与带时间戳的口播原稿，结合两者写出分析。
+
+## 5. 读取自有作品详情
+
+先调用 `collect_snapshot(persist=False)` 找到作品 ID，再调用 `get_own_work_insights(work_id=...)` 查看总览、流量分析、观众分析、评论热词和评论管理当前页。可传 `sections=["traffic", "audience"]` 只读流量和观众板块。遇到平台验证时，工具会保留页面，请手动完成验证后再调用。
 
 ## 排查
 

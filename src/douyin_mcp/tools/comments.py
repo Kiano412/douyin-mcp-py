@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import random
+import re
 from pathlib import Path
 
-from ..browser import BROWSER, goto
+from ..browser import BROWSER, browser_action, goto
 from ..config import CONFIG
+from .collect import list_works
 from .human import human_scroll
 
 
@@ -52,7 +54,12 @@ async def fetch_own_work_comments(work_id: str, limit: int = 50) -> dict:
     Persists to data/comments/<work_id>.json. Pacing: human scroll,
     stops at limit or when no new comments arrive.
     """
+    if not re.fullmatch(r"[0-9]+", work_id):
+        return {"ok": False, "error": "work_id must be a numeric Douyin work ID"}
     limit = max(1, min(limit, 200))
+    own_works = await list_works(limit=100)
+    work = next((w for w in own_works.get("works", []) if str(w["work_id"]) == work_id), None)
+    kind = "note" if work and str(work.get("aweme_type")) in {"2", "68"} else "video"
     payloads: list = []
 
     async def on_response(response):
@@ -68,7 +75,13 @@ async def fetch_own_work_comments(work_id: str, limit: int = 50) -> dict:
     found: dict[str, dict] = {}
     try:
         page.on("response", on_response)
-        await goto(page, f"https://www.douyin.com/video/{work_id}")
+        await goto(page, f"https://www.douyin.com/{kind}/{work_id}")
+        # A photo post starts on Recommendations and fetches comments
+        # only when the comments tab is selected.
+        tab = page.get_by_text(re.compile(r"^评论\s*[(（]\s*[\d.]+\s*[万亿]?\s*[)）]$"))
+        tab = tab.and_(page.locator(":visible"))
+        if await tab.count() == 1:
+            await browser_action(tab.click, timeout=6000)
         for _ in range(8):
             await page.wait_for_timeout(random.randint(2500, 5000))
             for payload in payloads:
@@ -76,8 +89,10 @@ async def fetch_own_work_comments(work_id: str, limit: int = 50) -> dict:
                     c = parse_comment(item)
                     if c["comment_id"] and c["text"]:
                         found[c["comment_id"]] = c
+            has_more = next((p["has_more"] for p in reversed(payloads)
+                             if isinstance(p, dict) and "has_more" in p), None)
             payloads.clear()
-            if len(found) >= limit:
+            if len(found) >= limit or has_more in (0, False):
                 break
             await human_scroll(page)
     finally:
@@ -92,5 +107,6 @@ async def fetch_own_work_comments(work_id: str, limit: int = 50) -> dict:
                    ensure_ascii=False, indent=1), encoding="utf-8")
     return {"ok": bool(comments), "work_id": work_id,
             "count": len(comments), "comments": comments,
+            "scope": "top_level", "source": f"https://www.douyin.com/{kind}/{work_id}",
             "note": "0 comments may mean login wall, comments closed, "
                     "or endpoint shape changed; verify manually."}

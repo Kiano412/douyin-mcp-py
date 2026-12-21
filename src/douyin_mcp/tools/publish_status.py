@@ -38,7 +38,7 @@ async def _shared_manage_page() -> Page:
     return _manage_page
 
 
-async def management_status(title: str, description: str = "") -> dict | None:
+async def management_status(title: str, description: str = "", *, report_risk: bool = False) -> dict | None:
     """Count title matches in content management and read their status.
 
     Primary source: the work_list API response the page itself makes
@@ -64,6 +64,10 @@ async def management_status(title: str, description: str = "") -> dict | None:
         page.on("response", on_response)
         await browser_action(page.goto, CREATOR_MANAGE, wait_until="domcontentloaded", timeout=10000)
         for _ in range(25):
+            if report_risk:
+                challenge = page.get_by_text(VERIFICATION_TEXT).and_(page.locator(":visible"))
+                if await challenge.count():
+                    return {"risk": risk_verification()}
             if payloads:
                 break
             await page.wait_for_timeout(200)

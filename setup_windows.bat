@@ -7,5 +7,6 @@ if not exist .venv python -m venv .venv
 .venv\Scripts\playwright install chromium
 echo.
 echo 安装完成。运行冒烟测试：
+echo 网页录音需要 FFmpeg。请将 ffmpeg.exe 放在 Python 的 Scripts 目录或加入 PATH。
 .venv\Scripts\python scripts\smoke_test.py
 pause

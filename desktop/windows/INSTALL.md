@@ -27,6 +27,12 @@ Agent 调用 `get_login_qrcode(surface="creator")` 后，用抖音 App 扫浏览
 私测验收做到预览即可。正式提交时使用 `confirm_publish(confirm_token)`。
 如果确认工具返回 `unconfirmed` 和 `publish_id`，用同一个 ID 调用 `check_publish_status` 跟进这次提交。
 
+## 4. 单条视频录音和转写
+
+确认你拥有作品或已取得录音授权后，把抖音视频链接交给 Agent 调用 `capture_video_audio`。安装包已包含录音扩展，运行时临时加载，私密作品沿用当前账号的网页登录态。请在本机安装 FFmpeg 并加入 PATH，或将 `ffmpeg.exe` 放入插件运行环境的 `Scripts` 目录。录音成功后，将 `audio_path` 交给 `transcribe_media`。转写需要另外安装 Whisper 和模型。
+
+做同类作品分析时，先用 `collect_peer_data` 按关键词选取视频，再逐条录音和转写。让 Agent 用作品 ID 对齐搜索返回的互动数据与带时间戳的口播原稿，结合两者写出分析。
+
 ## 排查
 
 - **目录没出现**。完全退出 Codex，再打开插件页面。已经有个人插件目录时，安装窗口会显示原目录的名字。可检查 `%USERPROFILE%\.agents\plugins\marketplace.json` 中是否有 `douyin-mcp-private`。

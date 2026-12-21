@@ -142,6 +142,10 @@ class BrowserManager:
                     timezone_id="Asia/Shanghai",
                 )
                 args = launch_args()
+                if CONFIG.audio_capture and not CONFIG.headless:
+                    # Only this Playwright debugging pipe controls unpacked extensions.
+                    args.append("--enable-unsafe-extension-debugging")
+                    kwargs["ignore_default_args"] = ["--disable-extensions"]
                 if args:
                     kwargs["args"] = args
                 if CONFIG.channel:

@@ -18,6 +18,7 @@ SERVER_NAME = "douyin_mcp_private"
 CATALOG_NAME = "douyin-private-test"
 CATALOG_DISPLAY = "抖音 MCP 私测"
 PROTOCOL_TOOLS = {
+    "capture_video_audio",
     "check_login_status",
     "get_login_qrcode",
     "collect_snapshot",
@@ -44,6 +45,7 @@ def server_definition(python: Path, data_dir: Path) -> dict:
         "type": "stdio",
         "command": str(python),
         "args": ["-I", "-X", "utf8", "-m", "douyin_mcp"],
+        "tool_timeout_sec": 1800,
         "env": runtime_env(data_dir),
     }
 
@@ -268,10 +270,14 @@ def _install(root: Path, catalog_home: Path) -> int:
 
 
 async def verify() -> int:
+    from douyin_mcp.tools.audio_capture import EXTENSION
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
     from playwright.async_api import async_playwright
 
+    for name in ("manifest.json", "worker.js", "recorder.html", "recorder.js"):
+        if not (EXTENSION / name).is_file():
+            raise RuntimeError(f"Missing tab audio extension file: {name}")
     async with async_playwright() as playwright:
         if not Path(playwright.chromium.executable_path).is_file():
             raise RuntimeError("Chromium executable not found")

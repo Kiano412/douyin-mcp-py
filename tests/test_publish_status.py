@@ -34,3 +34,29 @@ def test_verification_keeps_page_and_blocks_second_submission(monkeypatch):
         assert (await publish.check_publish_status("pending-id"))["status"] == "no_pending_publish"
 
     asyncio.run(check())
+
+
+def test_status_by_title_reads_published_work_without_touching_pending(monkeypatch):
+    work_status = {"publish_status": "published", "audit_status": "approved", "visibility": "private"}
+    read_status = AsyncMock(return_value={"count": 1, "work_status": work_status})
+    attempt = object()
+    monkeypatch.setattr(publish, "management_status", read_status)
+    monkeypatch.setattr(publish, "_pending_publish", attempt)
+
+    result = asyncio.run(publish.check_publish_status(title="午后山湖"))
+
+    assert result["ok"] and result["visibility"] == "private"
+    assert result["risk"]["risk_code"] == "none"
+    read_status.assert_awaited_once_with("午后山湖", report_risk=True)
+    assert publish._pending_publish is attempt
+    assert asyncio.run(publish.check_publish_status(title="午后山湖", force_clear=True))["status"] == "invalid_lookup"
+    assert publish._pending_publish is attempt
+
+
+def test_status_by_title_does_not_pick_from_duplicate_matches(monkeypatch):
+    monkeypatch.setattr(publish, "management_status", AsyncMock(return_value={"count": 2}))
+
+    result = asyncio.run(publish.check_publish_status(title="午后山湖"))
+
+    assert result["status"] == "ambiguous_title"
+    assert result["matches"] == 2

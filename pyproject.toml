@@ -9,6 +9,7 @@ description = "Clean-room Douyin MCP prototype (Python + Playwright). Local use 
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.2,<2",
+    "opencc-python-reimplemented>=0.1.7,<0.2",
     "playwright>=1.40",
 ]
 
@@ -20,6 +21,9 @@ douyin-mcp = "douyin_mcp.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+douyin_mcp = ["tab_capture/*.html", "tab_capture/*.js", "tab_capture/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

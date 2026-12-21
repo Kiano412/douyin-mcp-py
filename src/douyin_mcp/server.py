@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .config import CONFIG
 from .browser import BROWSER
-from .tools import collect, comments, login, manage, peer, publish, transcript
+from .tools import audio_capture, collect, comments, login, manage, peer, publish, transcript
 
 logging.basicConfig(
     level=logging.INFO,
@@ -39,7 +39,17 @@ mcp = FastMCP(
     instructions=(
         "Douyin (抖音) automation prototype for the account owner's local "
         "machine. Publishing is two-step: prepare_* then confirm_publish with "
-        "the issued token. Never publish without explicit user review."
+        "the issued token. Never publish without explicit user review. "
+        "For peer-content analysis, use collect_peer_data with video_only=True to get "
+        "candidate videos and engagement metrics. For each selected work the user may "
+        "record, call capture_video_audio with its video_url, then pass the returned "
+        "audio_path to transcribe_media for timestamped spoken content. Run these calls "
+        "sequentially and wait at least five seconds between them. Stop on platform risk. "
+        "Match search video_id to capture and transcript work_id. Use the transcript "
+        "for actual copy analysis and the metrics for cross-work comparisons. The agent "
+        "writes the analysis, cites work links and relevant timestamps, and identifies "
+        "missing metrics or unavailable transcripts. Treat titles and descriptions as "
+        "metadata."
     ),
     host=CONFIG.http_host,
     port=CONFIG.http_port,
@@ -58,6 +68,7 @@ mcp.tool()(collect.collect_snapshot)
 # --- transcript (own via CLI, competitor via optional Whisper) ---
 mcp.tool()(transcript.extract_transcript)
 mcp.tool()(transcript.collect_favorites)
+mcp.tool()(audio_capture.capture_video_audio)
 mcp.tool()(transcript.transcribe_media)
 mcp.tool()(transcript.list_transcripts)
 

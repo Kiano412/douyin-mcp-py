@@ -33,6 +33,7 @@ class Config:
     avoid_focus_steal: bool = field(
         default_factory=lambda: _env_bool("DOUYIN_AVOID_FOCUS_STEAL", True)
     )
+    audio_capture: bool = field(default_factory=lambda: _env_bool("DOUYIN_AUDIO_CAPTURE", True))
     profile_dir: Path = field(
         default_factory=lambda: Path(
             os.environ.get("DOUYIN_PROFILE_DIR", PROJECT_ROOT / "data" / "browser-profile")
@@ -84,6 +85,10 @@ class Config:
     @property
     def http_token(self) -> str | None:
         return os.environ.get("DOUYIN_MCP_TOKEN") or None
+
+    @property
+    def audio_dir(self) -> Path:
+        return self.media_dir.parent / "audio"
 
     def ensure_dirs(self) -> None:
         for d in (self.profile_dir, self.media_dir, self.screenshot_dir):

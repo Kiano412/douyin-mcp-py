@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 DESKTOP = Path(__file__).resolve().parent
 REPO = DESKTOP.parents[1]
 ZIP_FILES = ("Install.cmd", "Install.ps1", "Login.cmd", "INSTALL.md", "desktop_setup.py", "plugin.json", "constraints.txt")
+EXTENSION_FILES = ("manifest.json", "worker.js", "recorder.html", "recorder.js")
 
 
 def main() -> None:
@@ -26,10 +27,12 @@ def main() -> None:
         source = stage / "source"
         source.mkdir()
         shutil.copy2(REPO / "pyproject.toml", source)
-        for module in (REPO / "src" / "douyin_mcp").rglob("*.py"):
-            destination = source / module.relative_to(REPO)
+        package_dir = REPO / "src" / "douyin_mcp"
+        files = [*package_dir.rglob("*.py"), *(package_dir / "tab_capture" / name for name in EXTENSION_FILES)]
+        for file in files:
+            destination = source / file.relative_to(REPO)
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(module, destination)
+            shutil.copy2(file, destination)
         wheels = stage / "wheels"
         subprocess.run(
             [sys.executable, "-I", "-m", "pip", "wheel", "--no-deps", "--wheel-dir", str(wheels), str(source)],

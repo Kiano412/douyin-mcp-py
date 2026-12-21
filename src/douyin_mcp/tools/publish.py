@@ -24,8 +24,8 @@ from .cover import (
 )
 from .human import human_click, human_type
 from .publish_settings import VISIBILITY_LABELS, apply_publish_settings, validate_publish_at
-from .publish_status import PublishAttempt
-from .risk import risk_unknown
+from .publish_status import PublishAttempt, management_status
+from .risk import risk_none, risk_unknown
 
 log = logging.getLogger(__name__)
 
@@ -588,9 +588,12 @@ async def _publish_status(attempt: PublishAttempt) -> dict:
     return result
 
 
-async def check_publish_status(publish_id: str, force_clear: bool = False) -> dict:
+async def check_publish_status(publish_id: str | None = None, force_clear: bool = False,
+                               title: str | None = None) -> dict:
     """Check the existing submission after the user completes verification. Never resubmits.
 
+    Pass ``title`` instead of ``publish_id`` to read a uniquely matching work
+    from Creator Center, including works published by a previous session.
     With ``force_clear=True`` the pending submission is abandoned instead
     of checked: its page is closed and later publishes are unblocked.
     WARNING: force-clearing does not undo anything — the submission may
@@ -598,6 +601,29 @@ async def check_publish_status(publish_id: str, force_clear: bool = False) -> di
     management yourself, and do not blindly resubmit the same post.
     """
     async with _publish_lock:
+        if title is not None:
+            title = title.strip()
+            if not title or publish_id is not None or force_clear:
+                return {"ok": False, "status": "invalid_lookup",
+                        "error": "Title lookup requires a title by itself; omit publish_id and force_clear."}
+            match = await management_status(title, report_risk=True)
+            if match is None:
+                return {"ok": False, "status": "unknown_risk", "title": title,
+                        "risk": risk_unknown("Could not read Creator Center work management.")}
+            if "risk" in match:
+                return {"ok": False, "status": match["risk"]["risk_code"],
+                        "title": title, "risk": match["risk"]}
+            if match["count"] != 1:
+                return {"ok": False, "status": "ambiguous_title" if match["count"] else "not_found",
+                        "title": title, "matches": match["count"], "risk": risk_none()}
+            if match.get("work_status") is None:
+                return {"ok": False, "status": "unknown_risk", "title": title,
+                        "risk": risk_unknown("Creator Center did not return the work's full status.")}
+            status = match["work_status"]
+            return {"ok": True, "status": status["publish_status"], "title": title,
+                    **status, "risk": risk_none()}
+        if not publish_id:
+            return {"ok": False, "status": "invalid_lookup", "error": "Pass publish_id or title."}
         expired = await _expire_pending_if_needed()
         if expired is not None and expired["publish_id"] == publish_id:
             return expired

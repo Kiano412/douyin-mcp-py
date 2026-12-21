@@ -8,6 +8,7 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 
 - 这是**非官方浏览器自动化**，违反抖音用户协议的可能性存在，账号有被
   限流、验证、封禁的风险。只用**你自己的账号**，低频使用，后果自负。
+- 本项目仅供个人学习研究，录制和转写内容不得分发或用于商业用途，使用者自行承担与平台规则相关的风险。
 - **必须在本地电脑运行**。抖音对云端 IP/自动化环境风控严格：云端扫码
   二维码会直接判过期、触发安全验证。不要把服务部署到云服务器上托管
   登录态。
@@ -32,7 +33,7 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | `confirm_publish(confirm_token)` | 审阅预览后用一次性 token 确认发布，服务端根据 token 绑定的类型和设置提交 |
 | `check_publish_status(publish_id=None, force_clear=False, title=None)` | 按 `publish_id` 查询挂起提交，或只传 `title` 从作品管理查询已有作品的发布、审核和可见状态。`force_clear` 只适用于 ID 查询。 |
 | `extract_transcript(video_id)` | 通过官方 CLI 查询自有作品已有的文稿。实测无音轨的公开视频和图文返回 `item_id not available`，私密视频也未取得文稿。尚缺有口播的公开样本。手头有原始文件时可用 `transcribe_media` 本地转写。 |
-| `capture_video_audio(video_url)` | 采集一条自有或用户明确授权的抖音视频音频。成功返回 `audio_path`、`duration` 和 `has_audio`。 |
+| `capture_video_audio(video_url)` | 在已登录浏览器正常播放时录制一条选定的抖音视频音轨。成功返回 `audio_path`、`duration` 和 `has_audio`。 |
 | `transcribe_media(media_file, model='small')` | 转写本地素材或录音工具返回的 `audio_path`，统一输出带时间戳的简体中文 Markdown。 |
 | `collect_peer_data(keyword, …, sort_by='relevance', video_only=False)` | 关键词搜索。可筛出有视频链接的结果，再按点赞数降序排列。 |
 | `prepare_delete_cookies()` | 预演退出登录，返回一次性确认 token（不实际退出） |
@@ -75,7 +76,7 @@ python3 -m venv .venv
 
 ### 从一条视频链接转写
 
-1. 确认用户拥有作品或明确授权采集这条链接。私密作品使用已有抖音网页登录态。
+1. 选定一条视频。私密作品使用已有抖音网页登录态。
 2. 调用 `capture_video_audio(video_url)`，支持抖音视频直链和视频分享短链。工具包自带标签页录音扩展。录音时会在 MCP 管理的浏览器中临时加载扩展，只授权本次指定标签页的音频。录音结束后卸载扩展。
 3. `ok=true` 时，将返回的 `audio_path` 原样传给 `transcribe_media(media_file=audio_path, model="small")`。录音保存在 `data/audio/`，文稿保存在 `data/transcripts/`。
 
@@ -86,12 +87,12 @@ python3 -m venv .venv
 ### 同类作品数据与口播文案分析
 
 1. 调用 `collect_peer_data(keyword="OPC", limit=5, sort_by="likes", video_only=True, persist=False)`。返回作者、标题、话题、发布时间、视频链接和平台提供的互动指标。按点赞排序的范围是本次搜索样本。
-2. 等待至少 5 秒，对选定且有权录制的作品调用 `capture_video_audio(video_url)`。录音成功后再等至少 5 秒，将 `audio_path` 交给 `transcribe_media`，取得带时间戳的简体口播原稿。
+2. 等待至少 5 秒，对选定的作品调用 `capture_video_audio(video_url)`。录音成功后再等至少 5 秒，将 `audio_path` 交给 `transcribe_media`，取得带时间戳的简体口播原稿。
 3. Agent 用搜索结果的 `video_id` 与录音和转写结果中的 `work_id` 对齐。逐条分析开场、论点、结构、案例和行动引导，再结合样本的互动数据做横向比较。引用文稿时给出作品链接和时间戳，标明缺失指标和未取得文稿的样本。
 
 标题和发布描述可用于筛选。口播分析使用音轨转写的正文。MCP 返回样本和原始数据，接入的 Agent 输出分析。每条录音独立调用，出现验证或其他风控信号时暂停流程。
 
-可直接对 Agent 说：「搜关键词 OPC，按点赞选 5 条候选。对允许录音的作品逐条转写口播，结合每条点赞、评论和收藏，分析开场、内容结构以及常见的结尾引导。结论附原视频链接和口播时间戳。」
+可直接对 Agent 说：「搜关键词 OPC，按点赞选 5 条候选。对选定的作品逐条转写口播，结合每条点赞、评论和收藏，分析开场、内容结构以及常见的结尾引导。结论附原视频链接和口播时间戳。」
 
 ## 运行
 

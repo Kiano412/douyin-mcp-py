@@ -1,4 +1,4 @@
-"""Record the audio of one authorized Douyin work in the signed-in browser."""
+"""Record audio during normal Douyin playback for personal learning and research."""
 from __future__ import annotations
 
 import asyncio
@@ -338,12 +338,11 @@ async def _save_checked(work_id: str, blob: bytes, expected: float, ffmpeg: str)
 
 
 async def capture_video_audio(video_url: str) -> dict:
-    """Record one specific Douyin video that the user owns or explicitly authorized.
+    """Record one selected Douyin video's audio during normal playback.
 
-    Pass a direct Douyin video URL or a Douyin video share URL. This uses
-    the signed-in local browser and its tab audio recording permission.
-    Call only with the user's authorization for that link. On success,
-    pass the returned audio_path to transcribe_media if the user wants text.
+    Pass a direct Douyin video URL or a Douyin video share URL. Recording uses
+    the signed-in local browser for personal learning and research. On success,
+    pass the returned audio_path to transcribe_media for transcription.
     """
     result = {"ok": False, "work_id": None, "audio_path": None, "duration": None, "has_audio": False,
               "error_code": None, "risk": risk_none()}

@@ -12,7 +12,7 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey" alt="MIT License" /></a>
 </p>
 
-[为什么用它](#为什么用它) · [它能做什么](#它能做什么) · [自主运营](#自主运营模式) · [快速开始](#快速开始) · [工具清单](#工具清单) · [已知限制](#已知限制)
+[为什么用它](#为什么用它) · [它能做什么](#它能做什么) · [自主运营](#自主运营模式) · [快速开始](#快速开始) · [工具清单](#工具清单)
 
 </div>
 
@@ -116,15 +116,6 @@ playwright install chromium
 | `collect_favorites` | 采集收藏列表 |
 
 发布与回复均为两步式（prepare → confirm），令牌 10 分钟有效、一次性。可见度默认 `private`（仅自己可见），公开必须显式传 `visibility="public"`。
-
----
-
-## 已知限制
-
-- `collect_favorites` 目前只能拿到收藏作品 ID，部分描述与统计字段缺失，修复中。
-- `extract_transcript` 对无音轨、私密作品返回 `item_id not available`，有口播的公开样本尚缺；手头有原始文件时用 `transcribe_media` 本地转写。
-- 抖音页面改版可能导致选择器失效，需要跟随维护。
-- 好友可见状态无真实样本，状态查询对该情形返回 unknown。
 
 ---
 

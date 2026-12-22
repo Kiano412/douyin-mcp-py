@@ -1,4 +1,4 @@
-"""Install and validate the local Windows Codex plugin or open its QR login."""
+"""Install the local Windows MCP runtime for Codex or WorkBuddy."""
 
 import argparse
 import asyncio
@@ -105,6 +105,27 @@ def register_plugin(home: Path, manifest: dict, server: dict) -> tuple[str, str]
     interface = catalog.get("interface") or {}
     display_name = interface.get("displayName", catalog["name"]) if isinstance(interface, dict) else catalog["name"]
     return catalog["name"], display_name
+
+
+def register_workbuddy(home: Path, server: dict) -> Path:
+    config_path = home / ".workbuddy" / "mcp.json"
+    config = json.loads(config_path.read_text(encoding="utf-8-sig")) if config_path.exists() else {}
+    if not isinstance(config, dict):
+        raise ValueError(f"Invalid WorkBuddy configuration in {config_path}")
+    servers = config.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError(f"Invalid mcpServers in {config_path}")
+    existing = servers.get(PLUGIN_NAME)
+    if existing is not None:
+        args = existing.get("args") if isinstance(existing, dict) else None
+        if not isinstance(args, list) or args[-2:] != ["-m", "douyin_mcp"]:
+            raise ValueError(f"WorkBuddy already uses the name {PLUGIN_NAME} for a different server.")
+    definition = {**(existing or {}), **{key: server[key] for key in ("type", "command", "args", "env")}}
+    definition["timeout"] = server["tool_timeout_sec"] * 1000
+    if existing != definition:
+        servers[PLUGIN_NAME] = definition
+        write_json(config_path, config)
+    return config_path
 
 
 def find_codex() -> str | None:
@@ -240,7 +261,7 @@ def ensure_runtime(root: Path, wheel: Path, version: str) -> Path:
     return python
 
 
-def install(root: Path, catalog_home: Path) -> int:
+def install(root: Path, catalog_home: Path, client: str = "codex") -> int:
     import msvcrt
 
     root.mkdir(parents=True, exist_ok=True)
@@ -253,15 +274,22 @@ def install(root: Path, catalog_home: Path) -> int:
                 raise
             print("安装器已经在运行，请等待当前安装完成。")
             return 1
-        return _install(root, catalog_home)
+        return _install(root, catalog_home, client)
 
 
-def _install(root: Path, catalog_home: Path) -> int:
+def _install(root: Path, catalog_home: Path, client: str) -> int:
     wheel, = (PACKAGE / "wheels").glob("douyin_mcp_py-*.whl")
     manifest = json.loads((PACKAGE / "plugin.json").read_text(encoding="utf-8"))
     python = ensure_runtime(root, wheel, manifest["version"])
     data_dir = root / "data"
-    catalog_name, catalog_display = register_plugin(catalog_home, manifest, server_definition(python, data_dir))
+    definition = server_definition(python, data_dir)
+    if client == "workbuddy":
+        config_path = register_workbuddy(catalog_home, definition)
+        print(f"WorkBuddy 本机配置已写入 {config_path}")
+        print(f"安装完成。重开 WorkBuddy 即可连接抖音 MCP {manifest['version']}。")
+        print(f"素材目录  {data_dir / 'media'}")
+        return 0
+    catalog_name, catalog_display = register_plugin(catalog_home, manifest, definition)
     if upgrade_installed_plugin(catalog_home, catalog_name, manifest["version"]):
         print(f"安装完成。重开 Codex 即可使用「抖音创作者中心（私测）」{manifest['version']}。")
     else:
@@ -325,6 +353,7 @@ def main() -> int:
     parser.add_argument("action", choices=("install", "login", "verify"))
     parser.add_argument("--install-root", type=Path)
     parser.add_argument("--catalog-home", type=Path, default=Path.home())
+    parser.add_argument("--client", choices=("codex", "workbuddy"), default="codex")
     args = parser.parse_args()
     if sys.platform != "win32" or sys.version_info < (3, 11):
         parser.error("This installer requires Windows and Python 3.11 or newer.")
@@ -333,7 +362,7 @@ def main() -> int:
     root = (args.install_root or Path(os.environ["LOCALAPPDATA"]) / "DouyinMcpPrivate").resolve()
     if args.action == "login":
         return asyncio.run(login(root))
-    return install(root, args.catalog_home.resolve())
+    return install(root, args.catalog_home.resolve(), args.client)
 
 
 if __name__ == "__main__":

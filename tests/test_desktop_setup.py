@@ -81,6 +81,43 @@ def test_same_codex_plugin_is_not_added_again(tmp_path, monkeypatch):
     assert setup.upgrade_installed_plugin(tmp_path.resolve(), "test-market", "0.3.0")
 
 
+def test_workbuddy_configuration_reuses_profile_and_preserves_other_servers(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    data_dir = tmp_path / "data"
+    python = tmp_path / "runtime" / "Scripts" / "python.exe"
+    server = setup.server_definition(python, data_dir)
+    workbuddy_config = tmp_path / ".workbuddy" / "mcp.json"
+    setup.write_json(workbuddy_config, {
+        "mcpServers": {"other-service": {"type": "stdio", "command": "example"}},
+        "otherSetting": True,
+    })
+    assert setup.register_workbuddy(tmp_path, server) == workbuddy_config
+    content = json.loads(workbuddy_config.read_text(encoding="utf-8"))
+    entries = content["mcpServers"]
+    assert entries["other-service"]["command"] == "example"
+    assert content["otherSetting"] is True
+    douyin = entries[setup.PLUGIN_NAME]
+    assert douyin["env"]["DOUYIN_PROFILE_DIR"] == str(data_dir / "browser-profile")
+    assert douyin["command"] == str(python)
+    assert douyin["timeout"] == 1_800_000
+    assert "tool_timeout_sec" not in douyin
+
+    def unexpected_rewrite(*_args):
+        pytest.fail("unchanged configuration was rewritten")
+
+    monkeypatch.setattr(setup, "write_json", unexpected_rewrite)
+    assert setup.register_workbuddy(tmp_path, server) == workbuddy_config
+
+
+def test_workbuddy_name_conflict_preserves_existing_config(tmp_path):
+    path = tmp_path / ".workbuddy" / "mcp.json"
+    setup.write_json(path, {"mcpServers": {setup.PLUGIN_NAME: {"url": "https://example.test/mcp"}}})
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="different server"):
+        setup.register_workbuddy(tmp_path, {})
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("change", ["none", "failed_self_check", "new_wheel", "new_constraints"])
 def test_repeat_install_reuses_only_a_healthy_identical_runtime(tmp_path, monkeypatch, change):
     constraints = tmp_path / "constraints.txt"

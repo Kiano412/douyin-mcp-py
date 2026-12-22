@@ -1,7 +1,9 @@
 param(
     [string]$PythonExe,
     [string]$InstallRoot,
-    [string]$CatalogHome
+    [string]$CatalogHome,
+    [ValidateSet('codex', 'workbuddy')]
+    [string]$Client = 'codex'
 )
 
 function Get-UsablePython {
@@ -76,7 +78,7 @@ if ($PythonExe) {
 }
 
 Write-Host "Using Python at $selected"
-$setupArgs = @('install')
+$setupArgs = @('install', '--client', $Client)
 if ($InstallRoot) {
     $setupArgs += @('--install-root', $InstallRoot)
 }

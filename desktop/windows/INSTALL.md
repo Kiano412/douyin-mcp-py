@@ -1,6 +1,6 @@
 # 抖音创作者中心 Codex 桌面私测
 
-版本 `0.3.2`，适用于 Windows 上的 Codex 桌面版。安装时需要联网下载 Python 依赖和 Chromium。安装器会查找可用的 Python 3.11 或更新版本，包括已注册的 Python 和 Conda 环境。需要时从 [Python 官网](https://www.python.org/downloads/windows/) 安装，并勾选 **Add python.exe to PATH**。
+版本 `0.4.0`，适用于 Windows 上的 Codex 桌面版。安装时需要联网下载 Python 依赖和 Chromium。安装器会查找可用的 Python 3.11 或更新版本，包括已注册的 Python 和 Conda 环境。需要时从 [Python 官网](https://www.python.org/downloads/windows/) 安装，并勾选 **Add python.exe to PATH**。
 
 ## 1. 安装或升级
 

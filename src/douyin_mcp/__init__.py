@@ -1,3 +1,3 @@
 """Clean-room Douyin MCP prototype (Python + Playwright)."""
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"

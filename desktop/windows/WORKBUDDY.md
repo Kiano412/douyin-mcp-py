@@ -1,6 +1,6 @@
 # 抖音 MCP for WorkBuddy
 
-适用于 Windows 桌面版 WorkBuddy。包内包含 0.3.2 版抖音 MCP，使用本机 Python 3.11 或更新版本启动。首次安装会下载 Python 依赖和 Chromium。
+适用于 Windows 桌面版 WorkBuddy。包内包含 0.4.0 版抖音 MCP，使用本机 Python 3.11 或更新版本启动。首次安装会下载 Python 依赖和 Chromium。
 
 ## 安装
 

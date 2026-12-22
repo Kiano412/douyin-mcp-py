@@ -1,16 +1,16 @@
 {
-  "name": "douyin-mcp-private",
-  "version": "0.3.2",
-  "description": "本机运行的抖音创作者中心 MCP 私测插件",
+  "name": "douyin-mcp-py",
+  "version": "0.4.0",
+  "description": "本机运行的抖音账号运营 MCP 插件：采集、分析、发布、回评论",
   "author": {
     "name": "Kiano412"
   },
   "mcpServers": "./.mcp.json",
   "requires_local_executor": true,
   "interface": {
-    "displayName": "抖音创作者中心（私测）",
-    "shortDescription": "在本机连接抖音创作者中心",
-    "longDescription": "使用自己的抖音账号扫码，在本机读取单条作品分析和录制视频音轨，并预览和确认作品发布。",
+    "displayName": "抖音账号运营 MCP",
+    "shortDescription": "让 Agent 在本机运营你的抖音账号",
+    "longDescription": "使用自己的抖音账号扫码，在本机采集账号与作品数据、研究同类作品并转写口播、发布图文/视频/文章、回复自己作品的评论。默认人工确认，部署者可开启 auto 模式实现自主运营。",
     "developerName": "Kiano412",
     "category": "Productivity"
   }

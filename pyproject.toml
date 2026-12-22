@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "douyin-mcp-py"
-version = "0.3.2"
-description = "Clean-room Douyin MCP prototype (Python + Playwright). Local use only."
+version = "0.4.0"
+description = "MCP server that lets your agent truly operate a Douyin account: collect, analyze, publish, and reply to comments. Manual/auto confirm modes."
 requires-python = ">=3.11"
 dependencies = [
     "mcp>=1.2,<2",

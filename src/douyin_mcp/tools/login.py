@@ -11,6 +11,7 @@ from playwright.async_api import Page
 from .. import selectors as sel
 from ..browser import BROWSER, bring_page_to_front, goto
 from ..config import CONFIG
+from ..operation_log import audit_write, describe_operation
 from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError
 
 log = logging.getLogger(__name__)
@@ -193,6 +194,7 @@ async def prepare_delete_cookies() -> dict:
     }
 
 
+@audit_write("delete_cookies")
 async def delete_cookies(confirm_token: str = "") -> dict:
     """Log out completely by wiping the browser profile (login state).
 
@@ -209,6 +211,7 @@ async def delete_cookies(confirm_token: str = "") -> dict:
                 "first, review the preview, then pass its confirm_token."
             ),
         }
+    describe_operation(summary="Clear the dedicated browser profile and sign out.")
     async with OPERATION_LOCK:
         # Import here to avoid a module cycle at import time.
         from . import publish

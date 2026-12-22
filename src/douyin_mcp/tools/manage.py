@@ -8,15 +8,17 @@ a screenshot instead of guessing.
 from __future__ import annotations
 
 import re
-import time
+
+from playwright.async_api import Error
 
 from .. import selectors as sel
-from ..browser import BROWSER, goto
+from ..browser import BROWSER, bring_page_to_front, goto
 from ..config import CONFIG
+from ..operation_log import audit_write, describe_operation
 from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError
 from .cover import _click_first_text, _wait
 from .human import human_click
-from .risk import risk_none, risk_unknown
+from .risk import PlatformStop, risk_none, risk_unknown, stop_on_platform_risk
 
 LABELS = {"private": "仅自己可见", "public": "公开"}
 
@@ -32,13 +34,18 @@ async def prepare_set_visibility(work_id: str, visibility: str, title: str = "")
             "note": "call confirm_set_visibility with this token"}
 
 
+@audit_write("set_visibility")
 async def confirm_set_visibility(confirm_token: str) -> dict:
     payload = CONFIRM_STORE.consume(confirm_token, "set_visibility")
+    describe_operation(summary=f"{payload['title']} ({payload['visibility']})",
+                       target_id=payload["work_id"], work_id=payload["work_id"])
     async with OPERATION_LOCK:
         page = await BROWSER.new_page()
+        keep_page = False
         try:
             await goto(page, sel.CREATOR_MANAGE)
             await page.wait_for_timeout(3000)
+            await stop_on_platform_risk(page)
             # Locate the work card by id link, open its action menu.
             # Manage cards carry no work-id link (verified 2026-12-17);
             # locate by title text, entry label is 设置权限.
@@ -66,6 +73,7 @@ async def confirm_set_visibility(confirm_token: str) -> dict:
                 return _fail(page, "设置权限 entry not found")
             await human_click(page, menu)
             await _wait(page, 1000)
+            await stop_on_platform_risk(page)
             label = LABELS[payload["visibility"]]
             option = page.locator("label").filter(
                 has_text=re.compile(rf"^\s*{label}\s*$")).first
@@ -75,15 +83,26 @@ async def confirm_set_visibility(confirm_token: str) -> dict:
                 return _fail(page, f"visibility option {label} not found")
             await human_click(page, option)
             await _wait(page, 600)
+            await stop_on_platform_risk(page)
             if not await _click_first_text(page, ["确定", "确认", "保存"]):
                 return _fail(page, "confirm button not found")
             await _wait(page, 2000)
+            await stop_on_platform_risk(page)
             return {"ok": True, "work_id": payload["work_id"],
                     "visibility": payload["visibility"],
                     "risk": risk_none(),
                     "note": "verify via collect_snapshot status fields"}
+        except PlatformStop as exc:
+            keep_page = exc.risk["risk_code"] == "verification_required" and not CONFIG.headless
+            if keep_page and not page.is_closed():
+                try:
+                    await bring_page_to_front(page, "manual visibility verification")
+                except Error:
+                    pass
+            return {"ok": False, "status": exc.risk["risk_code"], "work_id": payload["work_id"],
+                    "risk": exc.risk, "browser_open": keep_page and not page.is_closed()}
         finally:
-            if not page.is_closed():
+            if not keep_page and not page.is_closed():
                 await page.close()
 
 

@@ -33,8 +33,10 @@ AUDIENCE = "/janus/douyin/creator/data/fans/item/portrait"
 AUDIENCE_INTERESTS = "/janus/douyin/creator/data/fans/item/others"
 KEYWORDS = "/aweme/v1/creator/data/item/wordCloud"
 COMMENTS_PREFIX = "/aweme/v1/creator/comment/"
+CREATOR_COMMENT_LIST = "/web/api/third_party/aweme/api/comment/read/aweme/v1/web/comment/list/select"
 ENDPOINTS = {
     WORK_SEARCH, ACCOUNT, TREND, RETENTION, PLAY_SOURCES, SEARCH_TERMS, AUDIENCE, AUDIENCE_INTERESTS, KEYWORDS,
+    CREATOR_COMMENT_LIST,
 }
 SECTION_ENDPOINTS = {
     "traffic": (PLAY_SOURCES, RETENTION, SEARCH_TERMS),
@@ -243,7 +245,7 @@ class _PageData:
         elif section == "comments":
             found = {}
             for path, payload in self.payloads.items():
-                if path.startswith(COMMENTS_PREFIX):
+                if path == CREATOR_COMMENT_LIST or path.startswith(COMMENTS_PREFIX):
                     for item in _extract_comments(payload):
                         comment = parse_comment(item)
                         if comment["comment_id"] and comment["text"]:

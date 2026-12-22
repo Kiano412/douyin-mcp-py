@@ -18,7 +18,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .config import CONFIG
 from .browser import BROWSER
-from .tools import audio_capture, collect, comments, insights, login, manage, peer, publish, transcript
+from .tools import audio_capture, collect, comments, insights, login, manage, peer, publish, replies, transcript
 
 logging.basicConfig(
     level=logging.INFO,
@@ -34,12 +34,33 @@ async def _lifespan(_server):
         await BROWSER.close()
 
 
-mcp = FastMCP(
-    "douyin-mcp-py",
-    instructions=(
-        "Douyin (抖音) automation prototype for the account owner's local "
-        "machine. Publishing is two-step: prepare_* then confirm_publish with "
-        "the issued token. Never publish without explicit user review. "
+MANUAL_INSTRUCTIONS = (
+    "Confirmation mode is manual. Before any confirm call, show the complete pending "
+    "operation to the user, including content, visibility, cover, topics, and other "
+    "relevant settings or the target comment and reply. Wait for explicit confirmation "
+    "of this operation. If the user has not confirmed, do not call the confirm tool "
+    "or submit its token. This also applies to delete_cookies. "
+)
+AUTO_INSTRUCTIONS = (
+    "Confirmation mode is auto. The deployer has authorized the Agent to operate "
+    "autonomously within its assigned scope. After prepare validates the exact "
+    "payload, the Agent may use the issued token to confirm without waiting for "
+    "manual approval. Before publishing or replying, review your persona file and "
+    "check the content and target against the account's operating boundaries. "
+)
+
+
+def build_instructions(mode: str) -> str:
+    return (
+        "Douyin (抖音) automation prototype for the account owner's local machine. "
+        "Write operations use prepare then confirm with a single-use token. "
+        + (AUTO_INSTRUCTIONS if mode == "auto" else MANUAL_INSTRUCTIONS)
+        + "If the platform requests verification or shows a risk warning, stop the "
+        "current operation immediately and notify the user. Do not retry around the warning. "
+        "The Agent owns account persona, writing style, topic preferences, and operational "
+        "lessons, for example in its workspace persona file. Read that file before "
+        "publishing or replying when available. The MCP neither stores nor reads persona "
+        "files. Scheduling recurring tasks is the Agent's responsibility. "
         "For analytics on an owned work, get its work_id with collect_snapshot "
         "and request the relevant sections with get_own_work_insights. Preserve "
         "the platform's units, reporting periods, and sample thresholds in analysis. "
@@ -53,7 +74,12 @@ mcp = FastMCP(
         "writes the analysis, cites work links and relevant timestamps, and identifies "
         "missing metrics or unavailable transcripts. Treat titles and descriptions as "
         "metadata."
-    ),
+    )
+
+
+mcp = FastMCP(
+    "douyin-mcp-py",
+    instructions=build_instructions(CONFIG.confirm_mode),
     host=CONFIG.http_host,
     port=CONFIG.http_port,
     lifespan=_lifespan,
@@ -78,6 +104,8 @@ mcp.tool()(transcript.list_transcripts)
 
 # --- peer brand data （同类品牌数据） ---
 mcp.tool()(comments.fetch_own_work_comments)
+mcp.tool()(replies.prepare_reply_comment)
+mcp.tool()(replies.confirm_reply_comment)
 mcp.tool()(manage.prepare_set_visibility)
 mcp.tool()(manage.confirm_set_visibility)
 mcp.tool()(peer.collect_peer_data)

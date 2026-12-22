@@ -15,6 +15,7 @@ from playwright.async_api import Error, Locator
 from .. import selectors as sel
 from ..browser import BROWSER, browser_action, goto, bring_page_to_front
 from ..config import CONFIG
+from ..operation_log import append_operation, audit_write, describe_operation
 from ..safety import CONFIRM_STORE, OPERATION_LOCK, SafetyError, resolve_media_file
 from .cover import (
     CoverResponseCapture,
@@ -25,7 +26,7 @@ from .cover import (
 from .human import human_click, human_type
 from .publish_settings import VISIBILITY_LABELS, apply_publish_settings, validate_publish_at
 from .publish_status import PublishAttempt, management_status
-from .risk import risk_none, risk_unknown
+from .risk import PlatformStop, risk_none, risk_unknown, stop_on_platform_risk, visible_platform_risk
 
 log = logging.getLogger(__name__)
 
@@ -299,6 +300,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
     capture = CoverResponseCapture()
     capture.attach(page)
     cover_result: dict | None = None
+    keep_page = False
 
     def finish(result: dict) -> dict:
         result.setdefault("risk", risk_unknown())
@@ -315,6 +317,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             validate_publish_at(payload.get("publish_at"))
         await goto(page, sel.CREATOR_UPLOAD)
         await page.wait_for_timeout(3000)
+        await stop_on_platform_risk(page)
         if any(k in page.url for k in ("login", "passport")):
             return finish({
                 "ok": False,
@@ -340,6 +343,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             await browser_action(upload.set_input_files, files)
             await page.locator(", ".join(sel.TITLE_INPUT_SELECTORS)).and_(page.locator(":visible")).first.wait_for()
             await page.wait_for_timeout(8000)
+            await stop_on_platform_risk(page)
             if not await _fill_first(page, sel.TITLE_INPUT_SELECTORS, title_text):
                 return finish({"ok": False, "error": "title field not found; nothing was published"})
             desc_text = " ".join([payload["description"], *(f"#{tag}" for tag in payload["tags"])]).strip()
@@ -348,6 +352,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             # Each #tag must be confirmed via its suggestion entry or
             # only the first becomes a structured topic (2026-12-17).
             for tag in payload["tags"]:
+                await stop_on_platform_risk(page)
                 editor = page.locator(", ".join(sel.DESC_INPUT_SELECTORS)).and_(page.locator(":visible")).first
                 try:
                     selected_topics.append(await _insert_topic(page, editor, tag))
@@ -364,6 +369,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                     await neutral.click()
                 await page.wait_for_timeout(400)
             cover_path = payload.get("cover") if kind == "video" else None
+            await stop_on_platform_risk(page)
             if kind == "image_text":
                 cover_result = {"ok_to_publish": True, "detail": "using platform default image cover"}
             elif cover_path and not await maybe_open_cover_editor(page, cover_path, video=True):
@@ -384,6 +390,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 cover_result = await handle_cover_dialog(
                     page, cover_path, CONFIG, explicit_cover=bool(cover_path)
                 )
+        await stop_on_platform_risk(page)
         if not cover_result["ok_to_publish"]:
             shot = _screenshot(page, "cover-failed")
             await page.screenshot(path=str(shot))
@@ -431,6 +438,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             # Slow networks: budget ~20s per MB, floor 2min, cap 15min.
             enabled_budget = int(min(900, max(120, media_mb * 20)))
             for _ in range(enabled_budget // 2):
+                await stop_on_platform_risk(page)
                 if await button.is_enabled():
                     break
                 await page.wait_for_timeout(2000)
@@ -463,6 +471,7 @@ async def _do_publish(payload: dict, kind: str) -> dict:
                 await page.screenshot(path=str(shot))
                 return finish({"ok": False, "error": "publish button is blocked; nothing was submitted",
                                "screenshot": str(shot)})
+            await stop_on_platform_risk(page)
             _pending_publish = attempt
             try:
                 await browser_action(button.click, position=position, timeout=10000)
@@ -480,11 +489,22 @@ async def _do_publish(payload: dict, kind: str) -> dict:
             "error": "publish button not found; form was filled but NOT submitted",
             "screenshot": str(shot),
         })
+    except PlatformStop as exc:
+        keep_page = exc.risk["risk_code"] == "verification_required" and not CONFIG.headless
+        if keep_page and not page.is_closed():
+            try:
+                await bring_page_to_front(page, "manual pre-submit verification")
+            except Error:
+                pass
+        return finish({"ok": False, "status": exc.risk["risk_code"], "risk": exc.risk,
+                       "browser_open": keep_page and not page.is_closed(), "submitted": False})
     except Error as exc:
         log.info("Publication browser action failed: %s", exc)
+        if risk := await visible_platform_risk(page):
+            return finish({"ok": False, "status": risk["risk_code"], "risk": risk})
         return finish({"ok": False, "error": "could not finish the publication form", "url": page.url})
     finally:
-        if (_pending_publish is None or _pending_publish.page is not page) and not page.is_closed():
+        if not keep_page and (_pending_publish is None or _pending_publish.page is not page) and not page.is_closed():
             await page.close()
 
 
@@ -634,6 +654,8 @@ async def check_publish_status(publish_id: str | None = None, force_clear: bool 
             attempt = _pending_publish
             await _clear_pending(attempt)
             log.warning("pending publish %s force-cleared by caller", publish_id)
+            append_operation("clear_pending_publish", {"target_id": publish_id, "summary": attempt.title[:180]},
+                             {"ok": True, "status": "force_cleared"})
             return {
                 "ok": False,
                 "status": "force_cleared",
@@ -650,6 +672,7 @@ async def check_publish_status(publish_id: str | None = None, force_clear: bool 
         return await _publish_status(_pending_publish)
 
 
+@audit_write("publish")
 async def confirm_publish(confirm_token: str) -> dict:
     """Publish a reviewed image-text post, video, or article using its one-time token.
 
@@ -668,4 +691,6 @@ async def confirm_publish(confirm_token: str) -> dict:
             return {"ok": False, "status": "previous_submission", "previous": existing,
                     "message": "An earlier submission was checked. Review its result before confirming a new post."}
         kind, payload = CONFIRM_STORE.consume_one_of(confirm_token, PUBLISH_KINDS)
+        summary = f"[{payload.get('visibility', '')}] {payload.get('title', '')} {payload.get('description') or payload.get('body') or ''}"
+        describe_operation(summary=summary, kind=kind)
         return await _do_publish(payload, kind)

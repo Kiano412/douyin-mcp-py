@@ -25,6 +25,8 @@ Clean-room 抖音 MCP 原型：Python + Playwright + 官方 MCP SDK（FastMCP）
 | 工具 | 说明 |
 |---|---|
 | `get_own_work_insights(work_id, sections=None)` | 只读查看自有作品详情里的总览、流量、观众、评论热词和评论管理。可按板块查询。 |
+| `prepare_reply_comment(work_id, comment_id, reply_text)` | 校验登录、作品归属和目标评论，返回预览和 10 分钟有效的一次性令牌。 |
+| `confirm_reply_comment(confirm_token)` | 提交已准备的回复并复查评论线程，返回成功状态和可取得的回复 ID。 |
 | `check_login_status(surface)` | surface=creator/web，判断是否已登录，尽量返回昵称 |
 | `get_login_qrcode(surface)` | 打开并保留扫码页，返回二维码供用户扫码；手机确认后调用 `check_login_status` |
 | `search_posts(keyword, limit)` | 网页版搜索，解析失败降级返回原始文本摘要 |
@@ -102,6 +104,26 @@ python3 -m venv .venv
 例如 `get_own_work_insights(work_id="7720000000000000000", sections=["traffic", "audience"])`。把示例 ID 换成你自己的作品 ID。
 
 百分比以页面数值和单位返回，例如 `{"value": 60, "unit": "%", "display": "60.00%"}`。`no_data` 表示平台明确显示暂无数据或返回了空结果，`unavailable` 表示本次未取得该板块。界面提供的样本门槛一并返回。以「万」「亿」缩写的数字保留显示值，精确数值为 `null`。总览趋势保留平台时间点和最早、最晚时间。评论管理只读取当前页加载的批次，需要更多一级评论时可调用 `fetch_own_work_comments`。
+
+## 确认模式与自主运营
+
+由部署者在 MCP 客户端的启动环境里设置 `DOUYIN_CONFIRM_MODE`。默认 `manual`，未设置或值非法会在启动日志提示并回退到 `manual`。
+
+- `manual` 要求 Agent 展示完整预览，包括发布内容、可见范围、封面、话题，或评论对象和回复正文，并等用户明确确认。
+- `auto` 允许 Agent 在部署者授权范围内审阅 `prepare` 的结果后自行持令牌确认。发布和回复前，Agent 应先核对人设档案和运营禁区。
+
+两种模式都需要一次性令牌。触发本人验证或平台风控时，本次写操作停止。Agent 应通知用户，待用户手动处理后先核对既有操作结果。发布或回复结果为 `unconfirmed` 时，先查作品或评论线程，避免重复提交。两种模式的写入尝试都追加到运行数据目录的 `operation-log.jsonl`（源码运行默认在 `data/` 下），记录时间、模式、操作、摘要、目标 ID、结果和风险。日志保留本机。
+
+账号人设、运营风格、选题偏好和历史教训由 Agent 维护，例如放在 Agent 工作区的 `persona.md`。MCP 只提供工具。定时任务同样由 Agent 调度，MCP 的 `publish_at` 用于把单条作品交给抖音排期。常见自主运营配置是 Agent 定时任务读取人设档案，再按部署者设定的范围调用 MCP。
+
+以 Codex 的 MCP 启动环境为例，可在该服务已有的 `env` 配置中加入下列字段。
+
+```toml
+[mcp_servers.douyin_mcp_private.env]
+DOUYIN_CONFIRM_MODE = "auto"
+```
+
+应用设置后重启对应 MCP 服务。使用 WorkBuddy 或其他 JSON 配置客户端时，将同名键添加到该服务的 `env` 对象。
 
 ## 运行
 

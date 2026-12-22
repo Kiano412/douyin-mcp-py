@@ -12,12 +12,11 @@ from playwright.async_api import Error, Page
 from ..browser import BROWSER, browser_action
 from ..config import CONFIG
 from ..selectors import CREATOR_MANAGE
-from .risk import risk_none, risk_unknown, risk_verification
+from .risk import PlatformStop, risk_none, risk_unknown, visible_platform_risk
 from .work_status import find_work_matches, map_work_status
 
 log = logging.getLogger(__name__)
 
-VERIFICATION_TEXT = re.compile(r"接收短信验证码|使用原设备扫码|为确保是本人操作")
 REVIEW_TEXT = re.compile(r"审核中|待审核|审核通过|已发布|审核未通过|审核不通过|发布失败|私密")
 
 
@@ -65,16 +64,16 @@ async def management_status(title: str, description: str = "", *, report_risk: b
         await browser_action(page.goto, CREATOR_MANAGE, wait_until="domcontentloaded", timeout=10000)
         for _ in range(25):
             if report_risk:
-                challenge = page.get_by_text(VERIFICATION_TEXT).and_(page.locator(":visible"))
-                if await challenge.count():
-                    return {"risk": risk_verification()}
+                if risk := await visible_platform_risk(page):
+                    return {"risk": risk}
             if payloads:
                 break
             await page.wait_for_timeout(200)
         if payloads:
             matches = find_work_matches(payloads[-1], title, description)
             work_status = map_work_status(matches[0]) if matches else None
-            return {"count": len(matches), "label": "", "work_status": work_status}
+            work_id = (matches[0].get("aweme_id") or matches[0].get("item_id")) if len(matches) == 1 else None
+            return {"count": len(matches), "label": "", "work_status": work_status, "work_id": work_id}
         cards = page.locator("article[class*='creator-work-card']")
         ready = cards.or_(page.get_by_text("没有更多作品", exact=True))
         await ready.first.wait_for(state="visible", timeout=5000)
@@ -129,29 +128,25 @@ class PublishAttempt:
 
     @classmethod
     async def create(cls, page: Page, title: str, description: str = "") -> PublishAttempt:
-        return cls(page, title, await management_status(title, description), token_urlsafe(16), description)
+        before = await management_status(title, description, report_risk=True)
+        if before and before.get("risk"):
+            raise PlatformStop(before["risk"])
+        return cls(page, title, before, token_urlsafe(16), description)
 
     async def status(self) -> dict:
         result = {"ok": False, "publish_id": self.publish_id, "title": self.title}
-        is_open = not self.page.is_closed()
-        if is_open:
-            for frame in self.page.frames:
-                try:
-                    challenge = frame.get_by_text(VERIFICATION_TEXT).and_(frame.locator(":visible"))
-                    if await challenge.count():
-                        return {
-                            **result, "status": "verification_required",
-                            "risk": risk_verification(),
-                            "browser_open": not CONFIG.headless,
-                            "message": (
-                                "Complete verification in the open browser, then call check_publish_status."
-                                if not CONFIG.headless else
-                                "Manual verification requires a visible browser (DOUYIN_HEADLESS=0). "
-                                "This verification page cannot be used in headless mode."
-                            ),
-                        }
-                except Error:
-                    continue  # A verification iframe may detach while the user completes it.
+        if not self.page.is_closed():
+            if risk := await visible_platform_risk(self.page):
+                if risk["risk_code"] != "verification_required":
+                    return {**result, "status": "unconfirmed", "risk": risk}
+                return {
+                    **result, "status": "verification_required",
+                    "risk": risk, "browser_open": not CONFIG.headless,
+                    "message": (
+                        "Complete verification in the open browser, then call check_publish_status."
+                        if not CONFIG.headless else "Manual verification needs a visible browser."
+                    ),
+                }
 
         published_notice = False
         try:
@@ -168,7 +163,9 @@ class PublishAttempt:
         # succeeded; a count that grew by exactly one since submission is.
         # (Previously only 0 -> 1 counted, so reposting an existing title
         # stayed unconfirmed forever and blocked every later publish.)
-        after = await management_status(self.title, self.description)
+        after = await management_status(self.title, self.description, report_risk=True)
+        if after and after.get("risk"):
+            return {**result, "status": "unconfirmed", "risk": after["risk"]}
         if (
             self.before is not None
             and after
@@ -176,6 +173,8 @@ class PublishAttempt:
         ):
             work_status = after.get("work_status")
             if work_status:
+                if work_id := after.get("work_id"):
+                    result["work_id"] = str(work_id)
                 if work_status["audit_status"] == "pending":
                     return {**result, "status": "under_review", **work_status}
                 if work_status["audit_status"] == "rejected":

@@ -5,11 +5,24 @@ environment only, and login state lives in the Playwright profile dir.
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ConfirmMode = Literal["manual", "auto"]
+log = logging.getLogger(__name__)
+
+
+def parse_confirm_mode(value: str | None) -> ConfirmMode:
+    if value == "auto":
+        return "auto"
+    if value != "manual":
+        reason = "unset" if value is None else "invalid"
+        log.warning("DOUYIN_CONFIRM_MODE is %s; using manual confirmation.", reason)
+    return "manual"
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -21,6 +34,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 @dataclass
 class Config:
+    confirm_mode: ConfirmMode = field(default_factory=lambda: parse_confirm_mode(os.environ.get("DOUYIN_CONFIRM_MODE")))
     # Browser
     headless: bool = field(default_factory=lambda: _env_bool("DOUYIN_HEADLESS", False))
     # Set DOUYIN_BROWSER_CHANNEL=chrome to drive the locally installed Chrome.
